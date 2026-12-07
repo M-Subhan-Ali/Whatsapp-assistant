@@ -189,6 +189,34 @@ importers:
         specifier: ^2.11.14
         version: 2.11.14
 
+  apps/api:
+    dependencies:
+      '@app/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@app/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+
+  apps/dashboard:
+    dependencies:
+      '@app/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+
+  apps/worker:
+    dependencies:
+      '@app/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@app/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+
+  packages/core: {}
+
+  packages/db: {}
+
 packages:
 
   '@turbo/darwin-64@2.11.14':

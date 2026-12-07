@@ -1,0 +1,14 @@
+{
+  "name": "@app/dashboard",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@app/core": "workspace:*"
+  },
+  "scripts": {
+    "build": "node -e \"console.log('dashboard: build stub')\"",
+    "typecheck": "node -e \"console.log('dashboard: typecheck stub')\"",
+    "test": "node -e \"console.log('dashboard: test stub')\""
+  }
+}
