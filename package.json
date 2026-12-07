@@ -11,7 +11,11 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:psql": "docker compose exec postgres psql -U postgres -d whatsapp",
+    "tunnel": "cloudflared tunnel --url http://localhost:3000"
   },
   "devEngines": {
     "packageManager": {
