@@ -5,7 +5,14 @@
   "type": "module",
   "scripts": {
     "build": "node -e \"console.log('core: build stub')\"",
-    "typecheck": "node -e \"console.log('core: typecheck stub')\"",
-    "test": "node -e \"console.log('core: test stub')\""
+    "typecheck": "tsc --noEmit",
+    "test": "node --test src/",
+    "lint": "eslint src"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "exports": {
+    ".": "./src/index.ts"
   }
 }

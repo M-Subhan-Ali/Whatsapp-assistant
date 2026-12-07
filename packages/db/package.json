@@ -5,7 +5,11 @@
   "type": "module",
   "scripts": {
     "build": "node -e \"console.log('db: build stub')\"",
-    "typecheck": "node -e \"console.log('db: typecheck stub')\"",
-    "test": "node -e \"console.log('db: test stub')\""
+    "typecheck": "tsc --noEmit",
+    "test": "node -e \"console.log('db: test stub')\"",
+    "lint": "eslint src"
+  },
+  "exports": {
+    ".": "./src/index.ts"
   }
 }
