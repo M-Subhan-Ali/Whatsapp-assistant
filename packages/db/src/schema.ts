@@ -1,0 +1,278 @@
+import { sql } from "drizzle-orm";
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+// Money is stored as integer minor units (paisa). Totals are computed in code.
+
+const id = () =>
+  uuid("id")
+    .primaryKey()
+    .default(sql`gen_random_uuid()`);
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () =>
+  timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date());
+const clientId = () =>
+  uuid("client_id")
+    .notNull()
+    .references(() => clients.id, { onDelete: "cascade" });
+
+export const clientStatus = pgEnum("client_status", ["active", "paused"]);
+export const staffRole = pgEnum("staff_role", ["owner", "staff"]);
+export const knowledgeKind = pgEnum("knowledge_kind", [
+  "menu_item",
+  "service",
+  "faq",
+  "policy",
+  "hours",
+]);
+export const conversationState = pgEnum("conversation_state", [
+  "browsing",
+  "building_order",
+  "awaiting_confirmation",
+  "confirmed",
+  "handed_off",
+]);
+export const messageDirection = pgEnum("message_direction", ["inbound", "outbound"]);
+export const messageStatus = pgEnum("message_status", [
+  "received",
+  "queued",
+  "sent",
+  "delivered",
+  "read",
+  "failed",
+]);
+export const orderStatus = pgEnum("order_status", [
+  "new",
+  "preparing",
+  "ready",
+  "completed",
+  "cancelled",
+]);
+export const bookingStatus = pgEnum("booking_status", [
+  "pending",
+  "confirmed",
+  "cancelled",
+  "done",
+]);
+export const handoffReason = pgEnum("handoff_reason", [
+  "complaint",
+  "refund",
+  "requested_person",
+  "failed_attempts",
+  "tool_error",
+  "other",
+]);
+export const handoffStatus = pgEnum("handoff_status", ["open", "resolved"]);
+export const usageKind = pgEnum("usage_kind", [
+  "llm_input_tokens",
+  "llm_output_tokens",
+  "speech_seconds",
+  "call_minutes",
+  "wa_message",
+]);
+
+export const clients = pgTable("clients", {
+  id: id(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  businessType: text("business_type").notNull(),
+  timezone: text("timezone").notNull().default("Asia/Karachi"),
+  defaultLanguage: text("default_language").notNull().default("ur"),
+  currency: text("currency").notNull().default("PKR"),
+  status: clientStatus("status").notNull().default("active"),
+  dailyCostCeilingMinor: integer("daily_cost_ceiling_minor"),
+  settings: jsonb("settings").notNull().default({}),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const phoneNumbers = pgTable("phone_numbers", {
+  id: id(),
+  clientId: clientId(),
+  // Meta's phone_number_id: used to resolve the tenant from a webhook.
+  waPhoneNumberId: text("wa_phone_number_id").notNull().unique(),
+  wabaId: text("waba_id"),
+  displayNumber: text("display_number").notNull(),
+  accessTokenEncrypted: text("access_token_encrypted"),
+  createdAt: createdAt(),
+});
+
+export const staffUsers = pgTable("staff_users", {
+  id: id(),
+  clientId: clientId(),
+  authUserId: uuid("auth_user_id").notNull().unique(), // Supabase Auth user
+  email: text("email").notNull(),
+  role: staffRole("role").notNull().default("staff"),
+  createdAt: createdAt(),
+});
+
+export const knowledgeItems = pgTable(
+  "knowledge_items",
+  {
+    id: id(),
+    clientId: clientId(),
+    kind: knowledgeKind("kind").notNull(),
+    name: text("name").notNull(),
+    description: text("description"),
+    priceMinor: integer("price_minor"),
+    durationMinutes: integer("duration_minutes"), // services
+    available: boolean("available").notNull().default(true),
+    data: jsonb("data").notNull().default({}),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("knowledge_items_client_kind_idx").on(t.clientId, t.kind)],
+);
+
+export const customers = pgTable(
+  "customers",
+  {
+    id: id(),
+    clientId: clientId(),
+    waId: text("wa_id").notNull(),
+    name: text("name"),
+    language: text("language"),
+    createdAt: createdAt(),
+  },
+  (t) => [unique("customers_client_wa_id_uq").on(t.clientId, t.waId)],
+);
+
+export const conversations = pgTable(
+  "conversations",
+  {
+    id: id(),
+    clientId: clientId(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    phoneNumberId: uuid("phone_number_id")
+      .notNull()
+      .references(() => phoneNumbers.id),
+    state: conversationState("state").notNull().default("browsing"),
+    orderDraft: jsonb("order_draft").notNull().default({}),
+    lastInboundAt: timestamp("last_inbound_at", { withTimezone: true }), // 24-hour window
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("conversations_client_customer_idx").on(t.clientId, t.customerId)],
+);
+
+export const messages = pgTable(
+  "messages",
+  {
+    id: id(),
+    clientId: clientId(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    direction: messageDirection("direction").notNull(),
+    waMessageId: text("wa_message_id").unique(), // dedupe key
+    type: text("type").notNull().default("text"), // text, audio, interactive, ...
+    body: text("body"),
+    transcript: text("transcript"),
+    status: messageStatus("status").notNull().default("received"),
+    pricingCategory: text("pricing_category"),
+    pricingType: text("pricing_type"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("messages_conversation_created_idx").on(t.conversationId, t.createdAt)],
+);
+
+export const orders = pgTable(
+  "orders",
+  {
+    id: id(),
+    clientId: clientId(),
+    conversationId: uuid("conversation_id").references(() => conversations.id),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    status: orderStatus("status").notNull().default("new"),
+    totalMinor: integer("total_minor").notNull(),
+    currency: text("currency").notNull().default("PKR"),
+    notes: text("notes"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("orders_client_status_idx").on(t.clientId, t.status)],
+);
+
+export const orderItems = pgTable("order_items", {
+  id: id(),
+  clientId: clientId(),
+  orderId: uuid("order_id")
+    .notNull()
+    .references(() => orders.id, { onDelete: "cascade" }),
+  knowledgeItemId: uuid("knowledge_item_id").references(() => knowledgeItems.id, {
+    onDelete: "set null",
+  }),
+  name: text("name").notNull(), // snapshot at order time
+  unitPriceMinor: integer("unit_price_minor").notNull(),
+  quantity: integer("quantity").notNull().default(1),
+});
+
+export const bookings = pgTable(
+  "bookings",
+  {
+    id: id(),
+    clientId: clientId(),
+    customerId: uuid("customer_id")
+      .notNull()
+      .references(() => customers.id),
+    conversationId: uuid("conversation_id").references(() => conversations.id),
+    serviceId: uuid("service_id").references(() => knowledgeItems.id),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    status: bookingStatus("status").notNull().default("pending"),
+    notes: text("notes"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("bookings_client_starts_idx").on(t.clientId, t.startsAt)],
+);
+
+export const handoffs = pgTable(
+  "handoffs",
+  {
+    id: id(),
+    clientId: clientId(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    reason: handoffReason("reason").notNull(),
+    status: handoffStatus("status").notNull().default("open"),
+    note: text("note"),
+    createdAt: createdAt(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [index("handoffs_client_status_idx").on(t.clientId, t.status)],
+);
+
+export const usageEvents = pgTable(
+  "usage_events",
+  {
+    id: id(),
+    clientId: clientId(),
+    conversationId: uuid("conversation_id").references(() => conversations.id, {
+      onDelete: "set null",
+    }),
+    kind: usageKind("kind").notNull(),
+    quantity: integer("quantity").notNull(),
+    costMicros: integer("cost_micros"), // cost in millionths of USD
+    metadata: jsonb("metadata").notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [index("usage_events_client_created_idx").on(t.clientId, t.createdAt)],
+);

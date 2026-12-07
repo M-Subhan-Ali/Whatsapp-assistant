@@ -7,9 +7,18 @@
     "build": "node -e \"console.log('db: build stub')\"",
     "typecheck": "tsc --noEmit",
     "test": "node -e \"console.log('db: test stub')\"",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node --env-file=../../.env src/migrate.ts"
   },
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "drizzle-orm": "^0.45.4",
+    "postgres": "^4.2.0"
+  },
+  "devDependencies": {
+    "drizzle-kit": "^0.31.11"
   }
 }
