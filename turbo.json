@@ -16,5 +16,6 @@
     "test": {
       "dependsOn": ["^build"]
     }
-  }
+  },
+  "globalPassThroughEnv": ["DATABASE_URL"]
 }

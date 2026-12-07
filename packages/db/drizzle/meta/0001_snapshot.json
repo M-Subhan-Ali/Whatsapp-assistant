@@ -100,52 +100,36 @@
         "bookings_client_id_clients_id_fk": {
           "name": "bookings_client_id_clients_id_fk",
           "tableFrom": "bookings",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "bookings_customer_id_customers_id_fk": {
           "name": "bookings_customer_id_customers_id_fk",
           "tableFrom": "bookings",
-          "columnsFrom": [
-            "customer_id"
-          ],
+          "columnsFrom": ["customer_id"],
           "tableTo": "customers",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "bookings_conversation_id_conversations_id_fk": {
           "name": "bookings_conversation_id_conversations_id_fk",
           "tableFrom": "bookings",
-          "columnsFrom": [
-            "conversation_id"
-          ],
+          "columnsFrom": ["conversation_id"],
           "tableTo": "conversations",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "bookings_service_id_knowledge_items_id_fk": {
           "name": "bookings_service_id_knowledge_items_id_fk",
           "tableFrom": "bookings",
-          "columnsFrom": [
-            "service_id"
-          ],
+          "columnsFrom": ["service_id"],
           "tableTo": "knowledge_items",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -248,9 +232,7 @@
       "uniqueConstraints": {
         "clients_slug_unique": {
           "name": "clients_slug_unique",
-          "columns": [
-            "slug"
-          ],
+          "columns": ["slug"],
           "nullsNotDistinct": false
         }
       },
@@ -350,39 +332,27 @@
         "conversations_client_id_clients_id_fk": {
           "name": "conversations_client_id_clients_id_fk",
           "tableFrom": "conversations",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "conversations_customer_id_customers_id_fk": {
           "name": "conversations_customer_id_customers_id_fk",
           "tableFrom": "conversations",
-          "columnsFrom": [
-            "customer_id"
-          ],
+          "columnsFrom": ["customer_id"],
           "tableTo": "customers",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "conversations_phone_number_id_phone_numbers_id_fk": {
           "name": "conversations_phone_number_id_phone_numbers_id_fk",
           "tableFrom": "conversations",
-          "columnsFrom": [
-            "phone_number_id"
-          ],
+          "columnsFrom": ["phone_number_id"],
           "tableTo": "phone_numbers",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -441,13 +411,9 @@
         "customers_client_id_clients_id_fk": {
           "name": "customers_client_id_clients_id_fk",
           "tableFrom": "customers",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -456,10 +422,7 @@
       "uniqueConstraints": {
         "customers_client_wa_id_uq": {
           "name": "customers_client_wa_id_uq",
-          "columns": [
-            "client_id",
-            "wa_id"
-          ],
+          "columns": ["client_id", "wa_id"],
           "nullsNotDistinct": false
         }
       },
@@ -552,26 +515,18 @@
         "handoffs_client_id_clients_id_fk": {
           "name": "handoffs_client_id_clients_id_fk",
           "tableFrom": "handoffs",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "handoffs_conversation_id_conversations_id_fk": {
           "name": "handoffs_conversation_id_conversations_id_fk",
           "tableFrom": "handoffs",
-          "columnsFrom": [
-            "conversation_id"
-          ],
+          "columnsFrom": ["conversation_id"],
           "tableTo": "conversations",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -686,13 +641,9 @@
         "knowledge_items_client_id_clients_id_fk": {
           "name": "knowledge_items_client_id_clients_id_fk",
           "tableFrom": "knowledge_items",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -813,26 +764,18 @@
         "messages_client_id_clients_id_fk": {
           "name": "messages_client_id_clients_id_fk",
           "tableFrom": "messages",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "messages_conversation_id_conversations_id_fk": {
           "name": "messages_conversation_id_conversations_id_fk",
           "tableFrom": "messages",
-          "columnsFrom": [
-            "conversation_id"
-          ],
+          "columnsFrom": ["conversation_id"],
           "tableTo": "conversations",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -841,9 +784,7 @@
       "uniqueConstraints": {
         "messages_wa_message_id_unique": {
           "name": "messages_wa_message_id_unique",
-          "columns": [
-            "wa_message_id"
-          ],
+          "columns": ["wa_message_id"],
           "nullsNotDistinct": false
         }
       },
@@ -905,39 +846,27 @@
         "order_items_client_id_clients_id_fk": {
           "name": "order_items_client_id_clients_id_fk",
           "tableFrom": "order_items",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "order_items_order_id_orders_id_fk": {
           "name": "order_items_order_id_orders_id_fk",
           "tableFrom": "order_items",
-          "columnsFrom": [
-            "order_id"
-          ],
+          "columnsFrom": ["order_id"],
           "tableTo": "orders",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "order_items_knowledge_item_id_knowledge_items_id_fk": {
           "name": "order_items_knowledge_item_id_knowledge_items_id_fk",
           "tableFrom": "order_items",
-          "columnsFrom": [
-            "knowledge_item_id"
-          ],
+          "columnsFrom": ["knowledge_item_id"],
           "tableTo": "knowledge_items",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "set null"
         }
@@ -1046,39 +975,27 @@
         "orders_client_id_clients_id_fk": {
           "name": "orders_client_id_clients_id_fk",
           "tableFrom": "orders",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "orders_conversation_id_conversations_id_fk": {
           "name": "orders_conversation_id_conversations_id_fk",
           "tableFrom": "orders",
-          "columnsFrom": [
-            "conversation_id"
-          ],
+          "columnsFrom": ["conversation_id"],
           "tableTo": "conversations",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         },
         "orders_customer_id_customers_id_fk": {
           "name": "orders_customer_id_customers_id_fk",
           "tableFrom": "orders",
-          "columnsFrom": [
-            "customer_id"
-          ],
+          "columnsFrom": ["customer_id"],
           "tableTo": "customers",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "no action"
         }
@@ -1143,13 +1060,9 @@
         "phone_numbers_client_id_clients_id_fk": {
           "name": "phone_numbers_client_id_clients_id_fk",
           "tableFrom": "phone_numbers",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -1158,9 +1071,7 @@
       "uniqueConstraints": {
         "phone_numbers_wa_phone_number_id_unique": {
           "name": "phone_numbers_wa_phone_number_id_unique",
-          "columns": [
-            "wa_phone_number_id"
-          ],
+          "columns": ["wa_phone_number_id"],
           "nullsNotDistinct": false
         }
       },
@@ -1218,13 +1129,9 @@
         "staff_users_client_id_clients_id_fk": {
           "name": "staff_users_client_id_clients_id_fk",
           "tableFrom": "staff_users",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         }
@@ -1233,9 +1140,7 @@
       "uniqueConstraints": {
         "staff_users_auth_user_id_unique": {
           "name": "staff_users_auth_user_id_unique",
-          "columns": [
-            "auth_user_id"
-          ],
+          "columns": ["auth_user_id"],
           "nullsNotDistinct": false
         }
       },
@@ -1327,26 +1232,18 @@
         "usage_events_client_id_clients_id_fk": {
           "name": "usage_events_client_id_clients_id_fk",
           "tableFrom": "usage_events",
-          "columnsFrom": [
-            "client_id"
-          ],
+          "columnsFrom": ["client_id"],
           "tableTo": "clients",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "cascade"
         },
         "usage_events_conversation_id_conversations_id_fk": {
           "name": "usage_events_conversation_id_conversations_id_fk",
           "tableFrom": "usage_events",
-          "columnsFrom": [
-            "conversation_id"
-          ],
+          "columnsFrom": ["conversation_id"],
           "tableTo": "conversations",
-          "columnsTo": [
-            "id"
-          ],
+          "columnsTo": ["id"],
           "onUpdate": "no action",
           "onDelete": "set null"
         }
@@ -1362,31 +1259,17 @@
     "public.booking_status": {
       "name": "booking_status",
       "schema": "public",
-      "values": [
-        "pending",
-        "confirmed",
-        "cancelled",
-        "done"
-      ]
+      "values": ["pending", "confirmed", "cancelled", "done"]
     },
     "public.client_status": {
       "name": "client_status",
       "schema": "public",
-      "values": [
-        "active",
-        "paused"
-      ]
+      "values": ["active", "paused"]
     },
     "public.conversation_state": {
       "name": "conversation_state",
       "schema": "public",
-      "values": [
-        "browsing",
-        "building_order",
-        "awaiting_confirmation",
-        "confirmed",
-        "handed_off"
-      ]
+      "values": ["browsing", "building_order", "awaiting_confirmation", "confirmed", "handed_off"]
     },
     "public.handoff_reason": {
       "name": "handoff_reason",
@@ -1403,60 +1286,32 @@
     "public.handoff_status": {
       "name": "handoff_status",
       "schema": "public",
-      "values": [
-        "open",
-        "resolved"
-      ]
+      "values": ["open", "resolved"]
     },
     "public.knowledge_kind": {
       "name": "knowledge_kind",
       "schema": "public",
-      "values": [
-        "menu_item",
-        "service",
-        "faq",
-        "policy",
-        "hours"
-      ]
+      "values": ["menu_item", "service", "faq", "policy", "hours"]
     },
     "public.message_direction": {
       "name": "message_direction",
       "schema": "public",
-      "values": [
-        "inbound",
-        "outbound"
-      ]
+      "values": ["inbound", "outbound"]
     },
     "public.message_status": {
       "name": "message_status",
       "schema": "public",
-      "values": [
-        "received",
-        "queued",
-        "sent",
-        "delivered",
-        "read",
-        "failed"
-      ]
+      "values": ["received", "queued", "sent", "delivered", "read", "failed"]
     },
     "public.order_status": {
       "name": "order_status",
       "schema": "public",
-      "values": [
-        "new",
-        "preparing",
-        "ready",
-        "completed",
-        "cancelled"
-      ]
+      "values": ["new", "preparing", "ready", "completed", "cancelled"]
     },
     "public.staff_role": {
       "name": "staff_role",
       "schema": "public",
-      "values": [
-        "owner",
-        "staff"
-      ]
+      "values": ["owner", "staff"]
     },
     "public.usage_kind": {
       "name": "usage_kind",
