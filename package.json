@@ -1,0 +1,25 @@
+{
+  "name": "whatsapp-chat-assistant",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Multi-tenant WhatsApp AI assistant for small businesses",
+  "type": "module",
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.26.0",
+      "onFail": "download"
+    }
+  },
+  "packageManager": "pnpm@12.26.0",
+  "devDependencies": {
+    "turbo": "^2.11.14"
+  }
+}
