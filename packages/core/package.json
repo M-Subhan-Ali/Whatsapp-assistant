@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node -e \"console.log('core: build stub')\"",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/",
+    "test": "node --test \"src/**/*.test.ts\"",
     "lint": "eslint src"
   },
   "dependencies": {

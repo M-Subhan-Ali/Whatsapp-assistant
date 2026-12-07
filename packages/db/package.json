@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node -e \"console.log('db: build stub')\"",
     "typecheck": "tsc --noEmit",
-    "test": "node --env-file-if-exists=../../.env --test src/",
+    "test": "node --env-file-if-exists=../../.env --test \"src/**/*.test.ts\"",
     "lint": "eslint src",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file-if-exists=../../.env src/migrate.ts"
