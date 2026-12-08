@@ -5,12 +5,18 @@
   "type": "module",
   "dependencies": {
     "@app/core": "workspace:*",
-    "@app/db": "workspace:*"
+    "@app/db": "workspace:*",
+    "zod": "^4.6.7"
   },
   "scripts": {
     "build": "node -e \"console.log('worker: build stub')\"",
     "typecheck": "tsc --noEmit",
-    "test": "node -e \"console.log('worker: test stub')\"",
-    "lint": "eslint src"
+    "test": "node --env-file-if-exists=../../.env --test \"src/**/*.test.ts\"",
+    "lint": "eslint src",
+    "dev": "node --watch --env-file-if-exists=../../.env src/server.ts",
+    "start": "node --env-file-if-exists=../../.env src/server.ts"
+  },
+  "devDependencies": {
+    "drizzle-orm": "^0.45.4"
   }
 }
