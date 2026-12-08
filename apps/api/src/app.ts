@@ -1,14 +1,18 @@
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
-import type { TenantRef } from "@app/db";
+import type { InboundMessage, TenantRef } from "@app/db";
 import { verifySignature } from "./signature.ts";
-import { parseWebhook } from "./webhook.ts";
+import { extractInboundMessages, parseWebhook } from "./webhook.ts";
 
 export type AppDeps = {
   verifyToken: string;
   appSecret: string;
   resolveTenant: (waPhoneNumberId: string) => Promise<TenantRef | null>;
-  log?: { warn: (obj: object, msg: string) => void };
+  ingest: (tenant: TenantRef, messages: InboundMessage[]) => Promise<unknown>;
+  log?: {
+    warn: (obj: object, msg: string) => void;
+    error?: (obj: object, msg: string) => void;
+  };
 };
 
 function safeEqual(a: string, b: string): boolean {
@@ -61,7 +65,16 @@ export function createApp(deps: AppDeps) {
     }
     if (changes.length > 0 && routed.length === 0) return c.text("Unknown number", 404);
 
-    // storing and queueing the routed changes comes in task 24
+    // Store and queue the customer messages, then answer Meta right away.
+    try {
+      for (const { tenant, change } of routed) {
+        const inbound = extractInboundMessages(change.value);
+        if (inbound.length > 0) await deps.ingest(tenant, inbound);
+      }
+    } catch (err) {
+      deps.log?.error?.({ err }, "failed to store inbound messages");
+      return c.text("Try again", 500); // Meta retries on non-2xx
+    }
     return c.text("ok", 200);
   });
 

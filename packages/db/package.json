@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
+    "pg-boss": "^12.41.0",
     "postgres": "^4.2.0"
   },
   "devDependencies": {

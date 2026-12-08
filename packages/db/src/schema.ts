@@ -183,6 +183,7 @@ export const messages = pgTable(
     type: text("type").notNull().default("text"), // text, audio, interactive, ...
     body: text("body"),
     transcript: text("transcript"),
+    raw: jsonb("raw"), // original WhatsApp message object (media ids etc.)
     status: messageStatus("status").notNull().default("received"),
     pricingCategory: text("pricing_category"),
     pricingType: text("pricing_type"),
