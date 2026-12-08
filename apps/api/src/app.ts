@@ -1,8 +1,15 @@
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
+import type { TenantRef } from "@app/db";
 import { verifySignature } from "./signature.ts";
+import { parseWebhook } from "./webhook.ts";
 
-export type AppDeps = { verifyToken: string; appSecret: string };
+export type AppDeps = {
+  verifyToken: string;
+  appSecret: string;
+  resolveTenant: (waPhoneNumberId: string) => Promise<TenantRef | null>;
+  log?: { warn: (obj: object, msg: string) => void };
+};
 
 function safeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a);
@@ -39,7 +46,22 @@ export function createApp(deps: AppDeps) {
     } catch {
       return c.text("Bad request", 400);
     }
-    void payload; // tenant lookup and queueing come in tasks 23 and 24
+    const changes = parseWebhook(payload);
+    if (!changes) return c.text("Unsupported payload", 400);
+
+    // Route each change to its tenant. Numbers we do not know are rejected.
+    const routed = [];
+    for (const change of changes) {
+      const tenant = await deps.resolveTenant(change.waPhoneNumberId);
+      if (!tenant) {
+        deps.log?.warn({ waPhoneNumberId: change.waPhoneNumberId }, "unknown phone_number_id");
+        continue;
+      }
+      routed.push({ tenant, change });
+    }
+    if (changes.length > 0 && routed.length === 0) return c.text("Unknown number", 404);
+
+    // storing and queueing the routed changes comes in task 24
     return c.text("ok", 200);
   });
 
