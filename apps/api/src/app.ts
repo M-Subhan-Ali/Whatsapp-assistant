@@ -1,7 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
+import { verifySignature } from "./signature.ts";
 
-export type AppDeps = { verifyToken: string };
+export type AppDeps = { verifyToken: string; appSecret: string };
 
 function safeEqual(a: string, b: string): boolean {
   const ab = Buffer.from(a);
@@ -23,6 +24,23 @@ export function createApp(deps: AppDeps) {
       return c.text(challenge, 200);
     }
     return c.text("Forbidden", 403);
+  });
+
+  // Meta posts messages and status updates here. The signature is checked on the
+  // raw body before anything is parsed.
+  app.post("/webhook", async (c) => {
+    const raw = await c.req.text();
+    if (!verifySignature(raw, c.req.header("x-hub-signature-256"), deps.appSecret)) {
+      return c.text("Invalid signature", 401);
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      return c.text("Bad request", 400);
+    }
+    void payload; // tenant lookup and queueing come in tasks 23 and 24
+    return c.text("ok", 200);
   });
 
   return app;
