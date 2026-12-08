@@ -5,11 +5,19 @@ import {
   createLogger,
   initSentry,
 } from "@app/core";
-import { INBOUND_QUEUE, OUTBOUND_QUEUE, createDb, createQueue, enqueueOutbound } from "@app/db";
-import type { InboundJob, OutboundJob } from "@app/db";
+import {
+  INBOUND_QUEUE,
+  OUTBOUND_QUEUE,
+  STATUS_QUEUE,
+  createDb,
+  createQueue,
+  enqueueOutbound,
+} from "@app/db";
+import type { InboundJob, OutboundJob, StatusJob } from "@app/db";
 import { loadWorkerEnv } from "./config.ts";
 import { handleInbound } from "./handler.ts";
 import { sendOutbound } from "./send.ts";
+import { handleStatus } from "./status.ts";
 
 const env = loadWorkerEnv();
 const log = createLogger({ service: "worker", level: env.LOG_LEVEL });
@@ -52,6 +60,17 @@ await queue.work<OutboundJob, void, { includeMetadata: true }>(
         captureError(err, { jobId: job.id });
         throw err; // pg-boss retries
       }
+    }
+  },
+);
+await queue.work<StatusJob, void, { includeMetadata: true }>(
+  STATUS_QUEUE,
+  { includeMetadata: true },
+  async (jobs) => {
+    for (const job of jobs) {
+      await handleStatus({ db, log }, job.data, {
+        finalAttempt: job.retryCount >= job.retryLimit,
+      });
     }
   },
 );

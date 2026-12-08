@@ -1,14 +1,15 @@
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
-import type { InboundMessage, TenantRef } from "@app/db";
+import type { InboundMessage, StatusUpdate, TenantRef } from "@app/db";
 import { verifySignature } from "./signature.ts";
-import { extractInboundMessages, parseWebhook } from "./webhook.ts";
+import { extractInboundMessages, extractStatusUpdates, parseWebhook } from "./webhook.ts";
 
 export type AppDeps = {
   verifyToken: string;
   appSecret: string;
   resolveTenant: (waPhoneNumberId: string) => Promise<TenantRef | null>;
   ingest: (tenant: TenantRef, messages: InboundMessage[]) => Promise<unknown>;
+  ingestStatuses: (tenant: TenantRef, updates: StatusUpdate[]) => Promise<unknown>;
   log?: {
     warn: (obj: object, msg: string) => void;
     error?: (obj: object, msg: string) => void;
@@ -70,9 +71,11 @@ export function createApp(deps: AppDeps) {
       for (const { tenant, change } of routed) {
         const inbound = extractInboundMessages(change.value);
         if (inbound.length > 0) await deps.ingest(tenant, inbound);
+        const statuses = extractStatusUpdates(change.value);
+        if (statuses.length > 0) await deps.ingestStatuses(tenant, statuses);
       }
     } catch (err) {
-      deps.log?.error?.({ err }, "failed to store inbound messages");
+      deps.log?.error?.({ err }, "failed to store webhook events");
       return c.text("Try again", 500); // Meta retries on non-2xx
     }
     return c.text("ok", 200);
