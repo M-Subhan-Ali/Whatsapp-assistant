@@ -1,3 +1,4 @@
 export * from "./client.ts";
 export * from "./schema.ts";
 export * from "./tenant.ts";
+export * from "./tenant-lookup.ts";
