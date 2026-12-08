@@ -1,4 +1,5 @@
-import type { InboundMessage } from "@app/db";
+import { STATUS_VALUES } from "@app/db";
+import type { DeliveryStatus, InboundMessage, StatusUpdate } from "@app/db";
 import { z } from "zod";
 
 // Only the fields we route on are required; the rest of Meta's payload is passed through.
@@ -72,4 +73,38 @@ export function extractInboundMessages(value: Record<string, unknown>): InboundM
       raw: m,
     };
   });
+}
+
+const statusSchema = z
+  .object({
+    id: z.string().min(1),
+    status: z.string(),
+    pricing: z.object({ category: z.string().optional(), type: z.string().optional() }).optional(),
+    errors: z
+      .array(z.object({ code: z.number().optional(), title: z.string().optional() }).passthrough())
+      .optional(),
+  })
+  .passthrough();
+
+const statusValueSchema = z.object({ statuses: z.array(statusSchema).optional() }).passthrough();
+
+/** Pulls delivery status updates (sent, delivered, read, failed) out of one change. */
+export function extractStatusUpdates(value: Record<string, unknown>): StatusUpdate[] {
+  const parsed = statusValueSchema.safeParse(value);
+  if (!parsed.success) return [];
+  const out: StatusUpdate[] = [];
+  for (const s of parsed.data.statuses ?? []) {
+    if (!(STATUS_VALUES as readonly string[]).includes(s.status)) continue;
+    const err = s.errors?.[0];
+    out.push({
+      waMessageId: s.id,
+      status: s.status as DeliveryStatus,
+      pricingCategory: s.pricing?.category,
+      pricingType: s.pricing?.type,
+      error: err
+        ? `whatsapp_${err.code ?? "error"}${err.title ? `: ${err.title}` : ""}`
+        : undefined,
+    });
+  }
+  return out;
 }

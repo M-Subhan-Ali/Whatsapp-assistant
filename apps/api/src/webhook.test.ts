@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractInboundMessages } from "./webhook.ts";
+import { extractInboundMessages, extractStatusUpdates } from "./webhook.ts";
 
 test("extracts text messages with the customer's profile name", () => {
   const out = extractInboundMessages({
@@ -32,4 +32,39 @@ test("status updates produce no inbound messages", () => {
     statuses: [{ id: "w3", status: "delivered" }],
   });
   assert.deepEqual(out, []);
+});
+
+test("extracts delivery statuses with pricing", () => {
+  const out = extractStatusUpdates({
+    metadata: { phone_number_id: "1" },
+    statuses: [
+      {
+        id: "w10",
+        status: "sent",
+        pricing: { billable: true, pricing_model: "PMP", category: "utility", type: "regular" },
+      },
+      { id: "w11", status: "read" },
+    ],
+  });
+  assert.equal(out.length, 2);
+  assert.equal(out[0]!.pricingCategory, "utility");
+  assert.equal(out[0]!.pricingType, "regular");
+  assert.equal(out[1]!.status, "read");
+});
+
+test("a failed status carries the error code and title", () => {
+  const out = extractStatusUpdates({
+    statuses: [
+      { id: "w12", status: "failed", errors: [{ code: 131047, title: "Re-engagement message" }] },
+    ],
+  });
+  assert.equal(out[0]!.error, "whatsapp_131047: Re-engagement message");
+});
+
+test("unknown status values and customer messages produce no status updates", () => {
+  assert.deepEqual(extractStatusUpdates({ statuses: [{ id: "w13", status: "deleted" }] }), []);
+  assert.deepEqual(
+    extractStatusUpdates({ messages: [{ id: "w14", from: "1", type: "text" }] }),
+    [],
+  );
 });

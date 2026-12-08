@@ -5,6 +5,7 @@ import { signBody } from "./signature.ts";
 
 const ingested: { tenant: unknown; messages: unknown[] }[] = [];
 let failIngest = false;
+const statusCalls: { tenant: unknown; updates: unknown[] }[] = [];
 const app = createApp({
   ingest: async (tenant, messages) => {
     if (failIngest) throw new Error("db down");
@@ -12,6 +13,9 @@ const app = createApp({
   },
   verifyToken: "secret-token",
   appSecret: "app-secret",
+  ingestStatuses: async (tenant, updates) => {
+    statusCalls.push({ tenant, updates });
+  },
   resolveTenant: async (id) =>
     id === "known-number" ? { clientId: "c1", phoneNumberId: "p1" } : null,
 });
@@ -162,4 +166,41 @@ test("POST /webhook returns 500 when storing fails so Meta retries", async () =>
   } finally {
     failIngest = false;
   }
+});
+
+test("POST /webhook hands status updates to ingestStatuses", async () => {
+  statusCalls.length = 0;
+  const body = JSON.stringify({
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        changes: [
+          {
+            field: "messages",
+            value: {
+              metadata: { phone_number_id: "known-number" },
+              statuses: [
+                {
+                  id: "wamid.out1",
+                  status: "delivered",
+                  pricing: { category: "service", type: "free_customer_service" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal((await signed(body)).status, 200);
+  assert.equal(statusCalls.length, 1);
+  assert.deepEqual(statusCalls[0]!.updates, [
+    {
+      waMessageId: "wamid.out1",
+      status: "delivered",
+      pricingCategory: "service",
+      pricingType: "free_customer_service",
+      error: undefined,
+    },
+  ]);
 });

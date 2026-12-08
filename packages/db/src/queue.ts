@@ -17,6 +17,7 @@ export async function createQueue(databaseUrl: string): Promise<PgBoss> {
   await boss.start();
   await boss.createQueue(INBOUND_QUEUE, RETRY);
   await boss.createQueue(OUTBOUND_QUEUE, RETRY);
+  await boss.createQueue(STATUS_QUEUE, RETRY);
   return boss;
 }
 
@@ -33,4 +34,12 @@ export function enqueueOutbound(
   job: OutboundJob,
 ): Promise<string | null> {
   return queue.send(OUTBOUND_QUEUE, job, { singletonKey: job.messageId, startAfter: 1 });
+}
+
+export const STATUS_QUEUE = "status-update";
+
+export type StatusJob = { clientId: string } & import("./status.ts").StatusUpdate;
+
+export function enqueueStatus(queue: Pick<PgBoss, "send">, job: StatusJob): Promise<string | null> {
+  return queue.send(STATUS_QUEUE, job, { singletonKey: `${job.waMessageId}:${job.status}` });
 }
