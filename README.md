@@ -58,4 +58,4 @@ A TypeScript monorepo with a small number of focused parts:
 
 ## License
 
-The source is public for visibility. It is not licensed for reuse, copying or redistribution. All rights reserved.
+Proprietary. Copyright (c) 2026 M-Subhan-Ali. All rights reserved. See [LICENSE](LICENSE). No permission is granted to use, copy, modify or redistribute this code.
