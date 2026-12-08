@@ -1,9 +1,15 @@
 import { WhatsAppSendError, isWithinServiceWindow } from "@app/core";
-import type { Logger, WhatsAppClient } from "@app/core";
+import type { Logger, SecretBox, WhatsAppClient } from "@app/core";
 import { lockOutboundForSend, markOutboundFailed, markOutboundSent, withTenant } from "@app/db";
 import type { Db, OutboundJob } from "@app/db";
 
-export type SendDeps = { db: Db; whatsapp: WhatsAppClient; log: Logger; now?: () => Date };
+export type SendDeps = {
+  db: Db;
+  whatsapp: WhatsAppClient;
+  log: Logger;
+  secretBox?: SecretBox;
+  now?: () => Date;
+};
 
 export type SendOutcome = "sent" | "skipped" | "failed";
 
@@ -39,11 +45,25 @@ export async function sendOutbound(
         return "failed" as const;
       }
 
+      // Per-number token, stored encrypted. Without one the client's default token is used.
+      let accessToken: string | undefined;
+      if (msg.accessTokenEncrypted) {
+        try {
+          if (!deps.secretBox) throw new Error("ENCRYPTION_KEY is not configured");
+          accessToken = deps.secretBox.decrypt(msg.accessTokenEncrypted, msg.waPhoneNumberId);
+        } catch (err) {
+          await markOutboundFailed(tx, msg.messageId, "token_unreadable");
+          log.error({ err, messageId: msg.messageId }, "cannot decrypt access token");
+          return "failed" as const;
+        }
+      }
+
       try {
         const sent = await whatsapp.sendText({
           waPhoneNumberId: msg.waPhoneNumberId,
           to: msg.customerWaId,
           text: msg.body ?? "",
+          accessToken,
         });
         await markOutboundSent(tx, msg.messageId, sent.waMessageId);
         return "sent" as const;

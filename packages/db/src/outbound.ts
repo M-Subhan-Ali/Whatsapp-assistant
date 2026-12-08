@@ -60,6 +60,7 @@ export type OutboundForSend = {
   body: string | null;
   customerWaId: string;
   waPhoneNumberId: string;
+  accessTokenEncrypted: string | null;
   lastInboundAt: Date | null;
 };
 
@@ -78,6 +79,7 @@ export async function lockOutboundForSend(
       body: messages.body,
       customerWaId: customers.waId,
       waPhoneNumberId: phoneNumbers.waPhoneNumberId,
+      accessTokenEncrypted: phoneNumbers.accessTokenEncrypted,
       lastInboundAt: conversations.lastInboundAt,
     })
     .from(messages)

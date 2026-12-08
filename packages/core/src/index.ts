@@ -3,3 +3,4 @@ export * from "./logger.ts";
 export * from "./sentry.ts";
 export * from "./whatsapp.ts";
 export * from "./window.ts";
+export * from "./secrets.ts";
