@@ -184,6 +184,7 @@ export const messages = pgTable(
     body: text("body"),
     transcript: text("transcript"),
     raw: jsonb("raw"), // original WhatsApp message object (media ids etc.)
+    error: text("error"), // why an outbound send failed
     status: messageStatus("status").notNull().default("received"),
     pricingCategory: text("pricing_category"),
     pricingType: text("pricing_type"),

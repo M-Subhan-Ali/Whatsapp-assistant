@@ -5,10 +5,11 @@ import {
   createLogger,
   initSentry,
 } from "@app/core";
-import { INBOUND_QUEUE, createDb, createQueue } from "@app/db";
-import type { InboundJob } from "@app/db";
+import { INBOUND_QUEUE, OUTBOUND_QUEUE, createDb, createQueue, enqueueOutbound } from "@app/db";
+import type { InboundJob, OutboundJob } from "@app/db";
 import { loadWorkerEnv } from "./config.ts";
 import { handleInbound } from "./handler.ts";
+import { sendOutbound } from "./send.ts";
 
 const env = loadWorkerEnv();
 const log = createLogger({ service: "worker", level: env.LOG_LEVEL });
@@ -21,10 +22,16 @@ const whatsapp =
     : new FakeWhatsAppClient();
 const queue = await createQueue(env.DATABASE_URL);
 
+const inboundDeps = {
+  db,
+  log,
+  enqueueOutbound: (job: OutboundJob) => enqueueOutbound(queue, job),
+};
+
 await queue.work<InboundJob>(INBOUND_QUEUE, async (jobs) => {
   for (const job of jobs) {
     try {
-      await handleInbound({ db, whatsapp, log }, job.data);
+      await handleInbound(inboundDeps, job.data);
     } catch (err) {
       log.error({ err, jobId: job.id }, "inbound job failed");
       captureError(err, { jobId: job.id });
@@ -32,6 +39,22 @@ await queue.work<InboundJob>(INBOUND_QUEUE, async (jobs) => {
     }
   }
 });
+await queue.work<OutboundJob, void, { includeMetadata: true }>(
+  OUTBOUND_QUEUE,
+  { includeMetadata: true },
+  async (jobs) => {
+    for (const job of jobs) {
+      try {
+        await sendOutbound({ db, whatsapp, log }, job.data, {
+          finalAttempt: job.retryCount >= job.retryLimit,
+        });
+      } catch (err) {
+        captureError(err, { jobId: job.id });
+        throw err; // pg-boss retries
+      }
+    }
+  },
+);
 log.info({ mode: env.WHATSAPP_MODE }, "worker started");
 
 async function shutdown() {

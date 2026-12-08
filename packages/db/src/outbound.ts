@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Tx } from "./tenant.ts";
 import { conversations, customers, messages, phoneNumbers } from "./schema.ts";
 
@@ -35,9 +35,10 @@ export async function getInboundContext(tx: Tx, messageId: string): Promise<Inbo
   return row ?? null;
 }
 
-export async function storeOutboundMessage(
+/** Saves a reply as 'queued'. The send job delivers it and flips the status. */
+export async function queueOutboundMessage(
   tx: Tx,
-  msg: { clientId: string; conversationId: string; waMessageId: string; body: string },
+  msg: { clientId: string; conversationId: string; body: string },
 ): Promise<string> {
   const [row] = await tx
     .insert(messages)
@@ -45,11 +46,60 @@ export async function storeOutboundMessage(
       clientId: msg.clientId,
       conversationId: msg.conversationId,
       direction: "outbound",
-      waMessageId: msg.waMessageId,
       type: "text",
       body: msg.body,
-      status: "sent",
+      status: "queued",
     })
     .returning({ id: messages.id });
   return row!.id;
+}
+
+export type OutboundForSend = {
+  messageId: string;
+  status: (typeof messages.$inferSelect)["status"];
+  body: string | null;
+  customerWaId: string;
+  waPhoneNumberId: string;
+  lastInboundAt: Date | null;
+};
+
+/**
+ * Loads an outbound message and locks its row until the transaction ends, so two
+ * send jobs for the same message cannot both send it.
+ */
+export async function lockOutboundForSend(
+  tx: Tx,
+  messageId: string,
+): Promise<OutboundForSend | null> {
+  const [row] = await tx
+    .select({
+      messageId: messages.id,
+      status: messages.status,
+      body: messages.body,
+      customerWaId: customers.waId,
+      waPhoneNumberId: phoneNumbers.waPhoneNumberId,
+      lastInboundAt: conversations.lastInboundAt,
+    })
+    .from(messages)
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .innerJoin(customers, eq(customers.id, conversations.customerId))
+    .innerJoin(phoneNumbers, eq(phoneNumbers.id, conversations.phoneNumberId))
+    .where(and(eq(messages.id, messageId), eq(messages.direction, "outbound")))
+    .for("update", { of: messages })
+    .limit(1);
+  return row ?? null;
+}
+
+export async function markOutboundSent(tx: Tx, messageId: string, waMessageId: string) {
+  await tx
+    .update(messages)
+    .set({ status: "sent", waMessageId, error: null })
+    .where(eq(messages.id, messageId));
+}
+
+export async function markOutboundFailed(tx: Tx, messageId: string, reason: string) {
+  await tx
+    .update(messages)
+    .set({ status: "failed", error: reason })
+    .where(eq(messages.id, messageId));
 }
