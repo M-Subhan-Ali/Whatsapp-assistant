@@ -1,0 +1,35 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { extractInboundMessages } from "./webhook.ts";
+
+test("extracts text messages with the customer's profile name", () => {
+  const out = extractInboundMessages({
+    metadata: { phone_number_id: "1" },
+    contacts: [{ wa_id: "92300", profile: { name: "Ali" } }],
+    messages: [
+      { id: "w1", from: "92300", timestamp: "1765000000", type: "text", text: { body: "hi" } },
+    ],
+  });
+  assert.equal(out.length, 1);
+  assert.equal(out[0]!.profileName, "Ali");
+  assert.equal(out[0]!.text, "hi");
+  assert.equal(out[0]!.sentAt.getTime(), 1765000000 * 1000);
+});
+
+test("keeps non-text messages (audio) without a body", () => {
+  const out = extractInboundMessages({
+    metadata: { phone_number_id: "1" },
+    messages: [{ id: "w2", from: "92300", type: "audio", audio: { id: "media-1" } }],
+  });
+  assert.equal(out[0]!.type, "audio");
+  assert.equal(out[0]!.text, undefined);
+  assert.deepEqual((out[0]!.raw as { audio: unknown }).audio, { id: "media-1" });
+});
+
+test("status updates produce no inbound messages", () => {
+  const out = extractInboundMessages({
+    metadata: { phone_number_id: "1" },
+    statuses: [{ id: "w3", status: "delivered" }],
+  });
+  assert.deepEqual(out, []);
+});

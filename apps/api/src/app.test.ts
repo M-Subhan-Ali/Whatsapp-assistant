@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { createApp } from "./app.ts";
 import { signBody } from "./signature.ts";
 
+const ingested: { tenant: unknown; messages: unknown[] }[] = [];
+let failIngest = false;
 const app = createApp({
+  ingest: async (tenant, messages) => {
+    if (failIngest) throw new Error("db down");
+    ingested.push({ tenant, messages });
+  },
   verifyToken: "secret-token",
   appSecret: "app-secret",
   resolveTenant: async (id) =>
@@ -107,4 +113,53 @@ test("POST /webhook accepts a payload when at least one number is known", async 
 test("POST /webhook returns 400 for a payload that is not a WhatsApp event", async () => {
   assert.equal((await signed(JSON.stringify({ object: "page", entry: [] }))).status, 400);
   assert.equal((await signed("{}")).status, 400);
+});
+
+const messagePayload = (id: string) =>
+  JSON.stringify({
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        changes: [
+          {
+            field: "messages",
+            value: {
+              metadata: { phone_number_id: "known-number" },
+              contacts: [{ wa_id: "923001112222", profile: { name: "Ali" } }],
+              messages: [
+                {
+                  id,
+                  from: "923001112222",
+                  timestamp: "1765000000",
+                  type: "text",
+                  text: { body: "salam, menu?" },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+test("POST /webhook hands inbound messages to ingest with the tenant", async () => {
+  ingested.length = 0;
+  const res = await signed(messagePayload("wamid.1"));
+  assert.equal(res.status, 200);
+  assert.equal(ingested.length, 1);
+  assert.deepEqual(ingested[0]!.tenant, { clientId: "c1", phoneNumberId: "p1" });
+  const msg = ingested[0]!.messages[0] as Record<string, unknown>;
+  assert.equal(msg.waMessageId, "wamid.1");
+  assert.equal(msg.from, "923001112222");
+  assert.equal(msg.profileName, "Ali");
+  assert.equal(msg.text, "salam, menu?");
+});
+
+test("POST /webhook returns 500 when storing fails so Meta retries", async () => {
+  failIngest = true;
+  try {
+    assert.equal((await signed(messagePayload("wamid.2"))).status, 500);
+  } finally {
+    failIngest = false;
+  }
 });

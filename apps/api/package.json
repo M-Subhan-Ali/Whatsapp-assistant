@@ -13,8 +13,11 @@
   "scripts": {
     "build": "node -e \"console.log('api: build stub')\"",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"src/**/*.test.ts\"",
+    "test": "node --env-file-if-exists=../../.env --test \"src/**/*.test.ts\"",
     "lint": "eslint src",
     "dev": "node --watch --env-file-if-exists=../../.env src/server.ts"
+  },
+  "devDependencies": {
+    "drizzle-orm": "^0.45.4"
   }
 }

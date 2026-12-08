@@ -1,6 +1,7 @@
 import { serve } from "@hono/node-server";
 import { createLogger, initSentry } from "@app/core";
-import { createDb, findTenantByWaPhoneNumberId } from "@app/db";
+import { createDb, createQueue, findTenantByWaPhoneNumberId } from "@app/db";
+import { ingestInbound, queueEnqueue } from "./ingest.ts";
 import { createApp } from "./app.ts";
 import { loadApiEnv } from "./config.ts";
 
@@ -9,8 +10,11 @@ const log = createLogger({ service: "api", level: env.LOG_LEVEL });
 initSentry({ service: "api", dsn: env.SENTRY_DSN, environment: env.NODE_ENV });
 
 const { db } = createDb(env.DATABASE_URL);
+const queue = await createQueue(env.DATABASE_URL);
+const enqueue = queueEnqueue(queue);
 const app = createApp({
   log,
+  ingest: (tenant, messages) => ingestInbound(db, enqueue, tenant, messages),
   resolveTenant: (waPhoneNumberId) => findTenantByWaPhoneNumberId(db, waPhoneNumberId),
   verifyToken: env.WHATSAPP_VERIFY_TOKEN,
   appSecret: env.WHATSAPP_APP_SECRET,
