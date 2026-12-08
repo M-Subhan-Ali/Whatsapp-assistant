@@ -1,6 +1,7 @@
 import {
   CloudApiWhatsAppClient,
   FakeWhatsAppClient,
+  createSecretBox,
   captureError,
   createLogger,
   initSentry,
@@ -26,8 +27,9 @@ initSentry({ service: "worker", dsn: env.SENTRY_DSN, environment: env.NODE_ENV }
 const { db, sql } = createDb(env.DATABASE_URL);
 const whatsapp =
   env.WHATSAPP_MODE === "cloud"
-    ? new CloudApiWhatsAppClient({ accessToken: env.WHATSAPP_ACCESS_TOKEN! })
+    ? new CloudApiWhatsAppClient({ accessToken: env.WHATSAPP_ACCESS_TOKEN || undefined })
     : new FakeWhatsAppClient();
+const secretBox = env.ENCRYPTION_KEY ? createSecretBox(env.ENCRYPTION_KEY) : undefined;
 const queue = await createQueue(env.DATABASE_URL);
 
 const inboundDeps = {
@@ -53,7 +55,7 @@ await queue.work<OutboundJob, void, { includeMetadata: true }>(
   async (jobs) => {
     for (const job of jobs) {
       try {
-        await sendOutbound({ db, whatsapp, log }, job.data, {
+        await sendOutbound({ db, whatsapp, log, secretBox }, job.data, {
           finalAttempt: job.retryCount >= job.retryLimit,
         });
       } catch (err) {

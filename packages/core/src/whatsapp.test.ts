@@ -49,3 +49,20 @@ test("cloud client marks 5xx and 429 as retryable, 4xx as not", async () => {
     });
   }
 });
+
+test("cloud client prefers the per-send token and errors with none", async () => {
+  let auth = "";
+  const fetchFn = async (_u: string, init: RequestInit) => {
+    auth = (init.headers as Record<string, string>).authorization!;
+    return new Response(JSON.stringify({ messages: [{ id: "w" }] }), { status: 200 });
+  };
+  await new CloudApiWhatsAppClient({ accessToken: "default", fetchFn }).sendText({
+    ...input,
+    accessToken: "per-number",
+  });
+  assert.equal(auth, "Bearer per-number");
+  await assert.rejects(
+    new CloudApiWhatsAppClient({ fetchFn }).sendText(input),
+    (e: unknown) => e instanceof WhatsAppSendError && !e.retryable,
+  );
+});

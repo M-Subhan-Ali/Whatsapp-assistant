@@ -1,9 +1,15 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
-import { FakeWhatsAppClient, WhatsAppSendError, createLogger } from "@app/core";
+import {
+  FakeWhatsAppClient,
+  WhatsAppSendError,
+  createLogger,
+  createSecretBox,
+  generateEncryptionKey,
+} from "@app/core";
 import type { SendResult, WhatsAppClient } from "@app/core";
-import { messages } from "@app/db";
+import { messages, phoneNumbers, storePhoneNumberToken } from "@app/db";
 import type { OutboundJob } from "@app/db";
 import { handleInbound } from "./handler.ts";
 import { sendOutbound } from "./send.ts";
@@ -125,4 +131,60 @@ test("a missing message is dropped without error", async () => {
     { finalAttempt: false },
   );
   assert.equal(outcome, "skipped");
+});
+
+test("uses the decrypted per-number token when one is stored", async () => {
+  const secretBox = createSecretBox(generateEncryptionKey());
+  await storePhoneNumberToken(t.db, t.waPhoneNumberId, "EAAG-per-number", secretBox);
+  const seen: (string | undefined)[] = [];
+  const whatsapp: WhatsAppClient = {
+    async sendText(i): Promise<SendResult> {
+      seen.push(i.accessToken);
+      return { waMessageId: "wamid.tok" };
+    },
+  };
+  const job = await queuedReply();
+  const outcome = await sendOutbound({ db: t.db, whatsapp, log, secretBox }, job, {
+    finalAttempt: false,
+  });
+  assert.equal(outcome, "sent");
+  assert.deepEqual(seen, ["EAAG-per-number"]);
+});
+
+test("fails without retrying when the stored token cannot be decrypted", async () => {
+  // token above was encrypted with a different key than this box
+  const wrongBox = createSecretBox(generateEncryptionKey());
+  const whatsapp = new FakeWhatsAppClient();
+  const job = await queuedReply();
+  const outcome = await sendOutbound({ db: t.db, whatsapp, log, secretBox: wrongBox }, job, {
+    finalAttempt: false,
+  });
+  assert.equal(outcome, "failed");
+  assert.equal(whatsapp.sent.length, 0);
+  assert.equal((await row(job.messageId)).error, "token_unreadable");
+});
+
+test("fails when a token is stored but no ENCRYPTION_KEY is configured", async () => {
+  const whatsapp = new FakeWhatsAppClient();
+  const job = await queuedReply();
+  const outcome = await sendOutbound({ db: t.db, whatsapp, log }, job, { finalAttempt: false });
+  assert.equal(outcome, "failed");
+  assert.equal((await row(job.messageId)).error, "token_unreadable");
+});
+
+test("a number with no stored token uses the client default", async () => {
+  await t.db
+    .update(phoneNumbers)
+    .set({ accessTokenEncrypted: null })
+    .where(eq(phoneNumbers.waPhoneNumberId, t.waPhoneNumberId));
+  const seen: (string | undefined)[] = [];
+  const whatsapp: WhatsAppClient = {
+    async sendText(i): Promise<SendResult> {
+      seen.push(i.accessToken);
+      return { waMessageId: "wamid.def" };
+    },
+  };
+  const job = await queuedReply();
+  await sendOutbound({ db: t.db, whatsapp, log }, job, { finalAttempt: false });
+  assert.deepEqual(seen, [undefined]);
 });
