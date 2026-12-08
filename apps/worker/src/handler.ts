@@ -1,13 +1,20 @@
-import type { Logger, WhatsAppClient } from "@app/core";
-import { getInboundContext, storeOutboundMessage, withTenant } from "@app/db";
-import type { Db, InboundJob } from "@app/db";
+import type { Logger } from "@app/core";
+import { getInboundContext, queueOutboundMessage, withTenant } from "@app/db";
+import type { Db, InboundJob, OutboundJob } from "@app/db";
 import { buildTestReply } from "./reply.ts";
 
-export type HandlerDeps = { db: Db; whatsapp: WhatsAppClient; log: Logger };
+export type HandlerDeps = {
+  db: Db;
+  log: Logger;
+  enqueueOutbound: (job: OutboundJob) => Promise<unknown>;
+};
 
-/** Handles one inbound-message job: load the message, reply, store the reply. */
+/**
+ * Handles one inbound-message job: load the message and queue a reply. The reply is
+ * saved and queued in one transaction, so a failure never leaves a reply without a job.
+ */
 export async function handleInbound(deps: HandlerDeps, job: InboundJob): Promise<void> {
-  const { db, whatsapp, log } = deps;
+  const { db, log } = deps;
 
   const ctx = await withTenant(db, job.clientId, (tx) => getInboundContext(tx, job.messageId));
   // Not found can mean the API's transaction has not committed yet: throw so the job retries.
@@ -20,18 +27,13 @@ export async function handleInbound(deps: HandlerDeps, job: InboundJob): Promise
   }
 
   const text = buildTestReply(ctx);
-  const sent = await whatsapp.sendText({
-    waPhoneNumberId: ctx.waPhoneNumberId,
-    to: ctx.customerWaId,
-    text,
-  });
-  await withTenant(db, job.clientId, (tx) =>
-    storeOutboundMessage(tx, {
+  await withTenant(db, job.clientId, async (tx) => {
+    const messageId = await queueOutboundMessage(tx, {
       clientId: job.clientId,
       conversationId: ctx.conversationId,
-      waMessageId: sent.waMessageId,
       body: text,
-    }),
-  );
-  log.info({ conversationId: ctx.conversationId, waMessageId: sent.waMessageId }, "reply sent");
+    });
+    await deps.enqueueOutbound({ clientId: job.clientId, messageId });
+  });
+  log.info({ conversationId: ctx.conversationId }, "reply queued");
 }
