@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./app.ts";
+import { signBody } from "./signature.ts";
 
-const app = createApp({ verifyToken: "secret-token" });
+const app = createApp({ verifyToken: "secret-token", appSecret: "app-secret" });
 const url = (q: string) => `/webhook?${q}`;
 
 test("GET /health returns ok", async () => {
@@ -33,4 +34,35 @@ test("webhook verification rejects a wrong mode or missing params", async () => 
   assert.equal(badMode.status, 403);
   const missing = await app.request("/webhook");
   assert.equal(missing.status, 403);
+});
+
+const post = (body: string, signature?: string) =>
+  app.request("/webhook", {
+    method: "POST",
+    body,
+    headers: signature ? { "x-hub-signature-256": signature } : {},
+  });
+
+test("POST /webhook accepts a correctly signed body", async () => {
+  const body = JSON.stringify({ object: "whatsapp_business_account", entry: [] });
+  const res = await post(body, signBody(body, "app-secret"));
+  assert.equal(res.status, 200);
+});
+
+test("POST /webhook rejects a missing signature", async () => {
+  assert.equal((await post("{}")).status, 401);
+});
+
+test("POST /webhook rejects a wrong signature", async () => {
+  assert.equal((await post("{}", signBody("{}", "wrong-secret"))).status, 401);
+});
+
+test("POST /webhook rejects a body changed after signing", async () => {
+  const sig = signBody('{"a":1}', "app-secret");
+  assert.equal((await post('{"a":2}', sig)).status, 401);
+});
+
+test("POST /webhook returns 400 for a signed body that is not JSON", async () => {
+  const body = "not json";
+  assert.equal((await post(body, signBody(body, "app-secret"))).status, 400);
 });
