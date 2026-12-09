@@ -9,6 +9,8 @@
  * Nothing that changes per turn (time, state, draft, history) may appear in the static block.
  */
 
+import { detectLanguage, LANGUAGE_RULES, type CustomerLanguage } from "./language.ts";
+
 export type PromptClient = {
   name: string;
   businessType: string;
@@ -168,10 +170,25 @@ export function toChatMessages(history: HistoryMessage[], max: number): ChatMess
   }));
 }
 
+const LANGUAGE_LABEL: Record<CustomerLanguage, string> = {
+  urdu: "Urdu script",
+  roman_urdu: "Roman Urdu",
+  english: "English",
+  unknown: "unclear",
+};
+
 export function buildPrompt(input: PromptInput): BuiltPrompt {
+  const lastCustomer = [...input.history].reverse().find((m) => m.role === "customer");
+  const detected = lastCustomer ? detectLanguage(lastCustomer.text) : "unknown";
   return {
-    staticBlock: buildStaticBlock(input.client, input.knowledge, input.languageRules),
-    dynamicBlock: buildDynamicBlock(input),
+    staticBlock: buildStaticBlock(
+      input.client,
+      input.knowledge,
+      input.languageRules ?? LANGUAGE_RULES,
+    ),
+    dynamicBlock:
+      buildDynamicBlock(input) +
+      `\nCustomer's latest message looks like: ${LANGUAGE_LABEL[detected]} (business default: ${input.client.defaultLanguage}).`,
     history: toChatMessages(input.history, input.maxHistory ?? 20),
   };
 }
