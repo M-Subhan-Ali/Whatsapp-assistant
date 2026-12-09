@@ -7,3 +7,5 @@ export * from "./inbound.ts";
 export * from "./outbound.ts";
 export * from "./status.ts";
 export * from "./tokens.ts";
+export * from "./knowledge.ts";
+export * from "./demo-business.ts";
