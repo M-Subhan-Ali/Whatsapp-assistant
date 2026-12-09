@@ -9,3 +9,4 @@ export * from "./status.ts";
 export * from "./tokens.ts";
 export * from "./knowledge.ts";
 export * from "./demo-business.ts";
+export * from "./conversation-state.ts";
