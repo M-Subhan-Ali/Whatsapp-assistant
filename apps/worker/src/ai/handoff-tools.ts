@@ -13,6 +13,8 @@ export type HandoffToolsContext = {
   db: Db;
   clientId: string;
   conversationId: string;
+  /** Called whenever a tool hands the chat to the owner, so the turn knows it still owes a notice. */
+  onHandoff?: () => void;
 };
 
 const HANDOFF_NOTE =
@@ -35,6 +37,7 @@ export function createHandoffTools(ctx: HandoffToolsContext) {
       }),
       execute: async ({ reason, note }) => {
         await inTenant((tx) => handOffConversation(tx, ctx.conversationId, reason, note));
+        ctx.onHandoff?.();
         return { handedOff: true, instruction: HANDOFF_NOTE };
       },
     }),
@@ -57,6 +60,7 @@ export function createHandoffTools(ctx: HandoffToolsContext) {
           }
           return { handedOff: false, attempts };
         });
+        if (result.handedOff) ctx.onHandoff?.();
         return result.handedOff
           ? { ...result, instruction: HANDOFF_NOTE }
           : {
@@ -95,6 +99,7 @@ export function withToolErrorHandoff<T extends ToolSet>(
           await withTenant(ctx.db, ctx.clientId, (tx) =>
             handOffConversation(tx, ctx.conversationId, "tool_error", note),
           );
+          ctx.onHandoff?.();
           return { ok: false, handedOff: true, error: "internal error", instruction: HANDOFF_NOTE };
         }
       },

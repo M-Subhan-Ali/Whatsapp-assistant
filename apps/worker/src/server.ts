@@ -15,7 +15,7 @@ import {
   enqueueOutbound,
 } from "@app/db";
 import type { InboundJob, OutboundJob, StatusJob } from "@app/db";
-import { loadWorkerEnv } from "./config.ts";
+import { loadWorkerEnv, resolveAiConfig } from "./config.ts";
 import { handleInbound } from "./handler.ts";
 import { sendOutbound } from "./send.ts";
 import { handleStatus } from "./status.ts";
@@ -32,10 +32,13 @@ const whatsapp =
 const secretBox = env.ENCRYPTION_KEY ? createSecretBox(env.ENCRYPTION_KEY) : undefined;
 const queue = await createQueue(env.DATABASE_URL);
 
+const aiConfig = resolveAiConfig(env);
 const inboundDeps = {
   db,
   log,
   enqueueOutbound: (job: OutboundJob) => enqueueOutbound(queue, job),
+  // Without AI_MODEL the worker only echoes messages (development, no API key yet).
+  ai: aiConfig ?? undefined,
 };
 
 await queue.work<InboundJob>(INBOUND_QUEUE, async (jobs) => {
@@ -76,7 +79,10 @@ await queue.work<StatusJob, void, { includeMetadata: true }>(
     }
   },
 );
-log.info({ mode: env.WHATSAPP_MODE }, "worker started");
+log.info(
+  { mode: env.WHATSAPP_MODE, ai: aiConfig ? aiConfig.model : "off (echo mode)" },
+  "worker started",
+);
 
 async function shutdown() {
   log.info("worker stopping");

@@ -11,7 +11,13 @@ export type GuardedTurnInput = AiTurnInput & {
 export type GuardedTurnResult =
   | { action: "send"; text: string; usage: { inputTokens: number; outputTokens: number } }
   | { action: "silent" }
-  | { action: "failed"; reason: "guardrail"; problems: string[] }
+  | {
+      action: "failed";
+      reason: "guardrail";
+      problems: string[];
+      /** Both attempts were billed, even though neither reply was sent. */
+      usage: { inputTokens: number; outputTokens: number };
+    }
   | { action: "failed"; reason: Extract<AiTurnResult, { ok: false }>["reason"]; error?: unknown };
 
 /**
@@ -48,7 +54,7 @@ export async function runGuardedTurn(input: GuardedTurnInput): Promise<GuardedTu
     problems = verdict.problems;
     dynamicBlock = `${input.dynamicBlock}\n\n## Correction needed\nYour previous reply was rejected because ${problems.join("; and ")}. Write the reply again. Use the tools if you need a price or total.`;
   }
-  return { action: "failed", reason: "guardrail", problems };
+  return { action: "failed", reason: "guardrail", problems, usage };
 }
 
 /** Amounts a reply may quote from the menu: item prices and any "Rs N" written in policies. */
