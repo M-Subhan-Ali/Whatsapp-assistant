@@ -12,3 +12,4 @@ export * from "./guardrails.ts";
 export * from "./business-hours.ts";
 export * from "./interactive.ts";
 export * from "./llm-cost.ts";
+export * from "./fallback.ts";
