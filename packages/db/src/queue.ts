@@ -1,4 +1,5 @@
 import { PgBoss } from "pg-boss";
+import { INBOUND_DEBOUNCE_SECONDS } from "./pending-inbound.ts";
 
 export const INBOUND_QUEUE = "inbound-message";
 export const OUTBOUND_QUEUE = "outbound-message";
@@ -26,7 +27,10 @@ export function enqueueInbound(
   job: InboundJob,
 ): Promise<string | null> {
   // singletonKey stops the same message from being queued twice at once.
-  return queue.send(INBOUND_QUEUE, job, { singletonKey: job.messageId, startAfter: 1 });
+  return queue.send(INBOUND_QUEUE, job, {
+    singletonKey: job.messageId,
+    startAfter: INBOUND_DEBOUNCE_SECONDS,
+  });
 }
 
 export function enqueueOutbound(

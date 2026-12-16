@@ -121,3 +121,81 @@ test("a normal message is not handed off", async () => {
     .where(eq(conversations.id, job.conversationId));
   assert.equal(conv!.state, "browsing");
 });
+
+const outboundBodies = async (conversationId: string) =>
+  (await t.db.select().from(messages).where(eq(messages.conversationId, conversationId)))
+    .filter((m) => m.direction === "outbound")
+    .map((m) => m.body);
+
+test("a burst of messages gets one reply that covers all of them", async () => {
+  const queued: OutboundJob[] = [];
+  const deps = { db: t.db, log, enqueueOutbound: async (j: OutboundJob) => void queued.push(j) };
+  const from = "923007775555";
+  const m1 = await t.seedInbound("b1", "biryani", from);
+  const m2 = await t.seedInbound("b2", "2 plate", from);
+  const m3 = await t.seedInbound("b3", "aur ek naan", from);
+
+  // Each message queues a job; the earlier two step aside for the newest one.
+  await handleInbound(deps, m1);
+  await handleInbound(deps, m2);
+  assert.equal(queued.length, 0);
+
+  await handleInbound(deps, m3);
+  assert.equal(queued.length, 1);
+  assert.deepEqual(await outboundBodies(m1.conversationId), [
+    "Received: biryani\n2 plate\naur ek naan",
+  ]);
+});
+
+test("re-running jobs of an answered burst never replies twice", async () => {
+  const queued: OutboundJob[] = [];
+  const deps = { db: t.db, log, enqueueOutbound: async (j: OutboundJob) => void queued.push(j) };
+  const [prior] = await t.db
+    .select()
+    .from(messages)
+    .where(eq(messages.waMessageId, `wamid.${t.run}.b3`));
+  const again = {
+    clientId: t.tenant.clientId,
+    conversationId: prior!.conversationId,
+    messageId: prior!.id,
+  };
+  await handleInbound(deps, again);
+  const first = {
+    ...again,
+    messageId: (
+      await t.db
+        .select()
+        .from(messages)
+        .where(eq(messages.waMessageId, `wamid.${t.run}.b1`))
+    )[0]!.id,
+  };
+  await handleInbound(deps, first);
+  assert.equal(queued.length, 0);
+  assert.equal((await outboundBodies(again.conversationId)).length, 1);
+});
+
+test("a message after the reply starts a new turn with only the new messages", async () => {
+  const deps = { db: t.db, log, enqueueOutbound: async () => {} };
+  const next = await t.seedInbound("b4", "total kitna hua", "923007775555");
+  await handleInbound(deps, next);
+  const bodies = await outboundBodies(next.conversationId);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1], "Received: total kitna hua");
+});
+
+test("a complaint inside a burst hands the whole chat off", async () => {
+  const queued: OutboundJob[] = [];
+  const deps = { db: t.db, log, enqueueOutbound: async (j: OutboundJob) => void queued.push(j) };
+  const from = "923007776677";
+  const m1 = await t.seedInbound("c1", "khana kharab tha", from);
+  const m2 = await t.seedInbound("c2", "ok", from);
+  await handleInbound(deps, m1);
+  assert.equal(queued.length, 0);
+  await handleInbound(deps, m2);
+  const [conv] = await t.db
+    .select()
+    .from(conversations)
+    .where(eq(conversations.id, m1.conversationId));
+  assert.equal(conv!.state, "handed_off");
+  assert.equal(queued.length, 1);
+});
