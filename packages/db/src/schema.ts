@@ -163,6 +163,8 @@ export const conversations = pgTable(
       .references(() => phoneNumbers.id),
     state: conversationState("state").notNull().default("browsing"),
     orderDraft: jsonb("order_draft").notNull().default({}),
+    // Times in a row the bot could not understand the customer; two means hand off.
+    failedAttempts: integer("failed_attempts").notNull().default(0),
     lastInboundAt: timestamp("last_inbound_at", { withTimezone: true }), // 24-hour window
     createdAt: createdAt(),
     updatedAt: updatedAt(),

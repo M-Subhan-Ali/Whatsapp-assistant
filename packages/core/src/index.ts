@@ -7,3 +7,4 @@ export * from "./secrets.ts";
 export * from "./prompt.ts";
 export * from "./language.ts";
 export * from "./confirmation.ts";
+export * from "./escalation.ts";
