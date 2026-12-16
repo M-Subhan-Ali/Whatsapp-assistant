@@ -44,6 +44,13 @@ const messageSchema = z
     timestamp: z.string().optional(),
     type: z.string().min(1),
     text: z.object({ body: z.string() }).optional(),
+    // A tap on a button or a list row. We keep the visible label as the customer's words.
+    interactive: z
+      .object({
+        button_reply: z.object({ id: z.string(), title: z.string() }).optional(),
+        list_reply: z.object({ id: z.string(), title: z.string() }).optional(),
+      })
+      .optional(),
   })
   .passthrough();
 
@@ -68,7 +75,7 @@ export function extractInboundMessages(value: Record<string, unknown>): InboundM
       from: m.from,
       profileName: names.get(m.from),
       type: m.type,
-      text: m.text?.body,
+      text: m.text?.body ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title,
       sentAt: Number.isFinite(seconds) && seconds > 0 ? new Date(seconds * 1000) : new Date(),
       raw: m,
     };

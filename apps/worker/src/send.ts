@@ -1,5 +1,5 @@
-import { WhatsAppSendError, isWithinServiceWindow } from "@app/core";
-import type { Logger, SecretBox, WhatsAppClient } from "@app/core";
+import { WhatsAppSendError, isWithinServiceWindow, normalizeInteractive } from "@app/core";
+import type { Interactive, Logger, SecretBox, WhatsAppClient } from "@app/core";
 import { lockOutboundForSend, markOutboundFailed, markOutboundSent, withTenant } from "@app/db";
 import type { Db, OutboundJob } from "@app/db";
 
@@ -58,13 +58,37 @@ export async function sendOutbound(
         }
       }
 
+      const target = { waPhoneNumberId: msg.waPhoneNumberId, to: msg.customerWaId, accessToken };
+      const sendPlain = () => whatsapp.sendText({ ...target, text: msg.body ?? "" });
+
       try {
-        const sent = await whatsapp.sendText({
-          waPhoneNumberId: msg.waPhoneNumberId,
-          to: msg.customerWaId,
-          text: msg.body ?? "",
-          accessToken,
-        });
+        // Re-checked at send time so a corrupt row can never reach WhatsApp as broken buttons.
+        let interactive: Interactive | null = null;
+        if (msg.type === "interactive" && msg.raw) {
+          try {
+            interactive = normalizeInteractive(msg.raw as Interactive);
+          } catch (err) {
+            log.warn({ err, messageId: msg.messageId }, "invalid buttons, sending plain text");
+          }
+        }
+
+        let sent;
+        if (interactive) {
+          try {
+            sent = await whatsapp.sendInteractive({ ...target, interactive });
+          } catch (err) {
+            // A definitive refusal of the buttons: the plain-text version lists the same
+            // options, so send that rather than lose the reply. Retryable and network
+            // errors still propagate and are retried as buttons.
+            const refused =
+              err instanceof WhatsAppSendError && !err.retryable && err.status !== 401;
+            if (!refused) throw err;
+            log.warn({ err, messageId: msg.messageId }, "buttons refused, sending plain text");
+            sent = await sendPlain();
+          }
+        } else {
+          sent = await sendPlain();
+        }
         await markOutboundSent(tx, msg.messageId, sent.waMessageId);
         return "sent" as const;
       } catch (err) {

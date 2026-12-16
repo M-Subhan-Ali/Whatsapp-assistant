@@ -68,3 +68,41 @@ test("unknown status values and customer messages produce no status updates", ()
     [],
   );
 });
+
+test("a tapped button becomes the customer's words", () => {
+  const out = extractInboundMessages({
+    metadata: { phone_number_id: "1" },
+    messages: [
+      {
+        id: "w4",
+        from: "92300",
+        type: "interactive",
+        interactive: {
+          type: "button_reply",
+          button_reply: { id: "confirm_yes", title: "Yes, confirm" },
+        },
+      },
+    ],
+  });
+  assert.equal(out[0]!.type, "interactive");
+  assert.equal(out[0]!.text, "Yes, confirm");
+  assert.ok((out[0]!.raw as { interactive: unknown }).interactive); // the id is kept in raw
+});
+
+test("a tapped list row becomes the customer's words", () => {
+  const out = extractInboundMessages({
+    metadata: { phone_number_id: "1" },
+    messages: [
+      {
+        id: "w5",
+        from: "92300",
+        type: "interactive",
+        interactive: {
+          type: "list_reply",
+          list_reply: { id: "item-1", title: "Chicken Biryani", description: "Rs 450" },
+        },
+      },
+    ],
+  });
+  assert.equal(out[0]!.text, "Chicken Biryani");
+});
