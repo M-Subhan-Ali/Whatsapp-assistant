@@ -199,3 +199,12 @@ test("a complaint inside a burst hands the whole chat off", async () => {
   assert.equal(conv!.state, "handed_off");
   assert.equal(queued.length, 1);
 });
+
+test("a tapped button counts as what the customer said", async () => {
+  const queued: OutboundJob[] = [];
+  const deps = { db: t.db, log, enqueueOutbound: async (j: OutboundJob) => void queued.push(j) };
+  const tap = await t.seedInbound("t1", "Cancel", "923007778888", "interactive");
+  await handleInbound(deps, tap);
+  assert.equal(queued.length, 1);
+  assert.deepEqual(await outboundBodies(tap.conversationId), ["Received: Cancel"]);
+});

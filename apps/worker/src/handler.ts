@@ -7,7 +7,7 @@ import {
   withTenant,
 } from "@app/db";
 import type { Db, InboundJob, OutboundJob } from "@app/db";
-import { buildTestReply } from "./reply.ts";
+import { buildTestReply, customerWords } from "./reply.ts";
 
 export type HandlerDeps = {
   db: Db;
@@ -34,8 +34,7 @@ export async function handleInbound(deps: HandlerDeps, job: InboundJob): Promise
     const claim = await claimPendingInbound(tx, ctx.conversationId, job.messageId);
     if (claim.action === "skip") return claim.reason;
 
-    const texts = claim.pending.flatMap((m) => (m.type === "text" && m.body ? [m.body] : []));
-    const combined = texts.join("\n");
+    const combined = customerWords(claim.pending).join("\n");
 
     // Complaints, refund demands and requests for a person go straight to the owner,
     // before any AI runs: it is free, instant, and cannot be argued out of it.

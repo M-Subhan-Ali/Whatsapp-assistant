@@ -8,8 +8,15 @@ import {
   createSecretBox,
   generateEncryptionKey,
 } from "@app/core";
-import type { SendResult, WhatsAppClient } from "@app/core";
-import { messages, phoneNumbers, storePhoneNumberToken } from "@app/db";
+import { confirmationButtons } from "@app/core";
+import type { SendResult, SendTextInput, WhatsAppClient } from "@app/core";
+import {
+  messages,
+  phoneNumbers,
+  queueOutboundMessage,
+  storePhoneNumberToken,
+  withTenant,
+} from "@app/db";
 import type { OutboundJob } from "@app/db";
 import { handleInbound } from "./handler.ts";
 import { sendOutbound } from "./send.ts";
@@ -36,6 +43,9 @@ const row = async (id: string) =>
 
 const failing = (status: number): WhatsAppClient => ({
   async sendText(): Promise<SendResult> {
+    throw new WhatsAppSendError(`fail ${status}`, status);
+  },
+  async sendInteractive(): Promise<SendResult> {
     throw new WhatsAppSendError(`fail ${status}`, status);
   },
 });
@@ -142,6 +152,9 @@ test("uses the decrypted per-number token when one is stored", async () => {
       seen.push(i.accessToken);
       return { waMessageId: "wamid.tok" };
     },
+    async sendInteractive(): Promise<SendResult> {
+      throw new Error("not used");
+    },
   };
   const job = await queuedReply();
   const outcome = await sendOutbound({ db: t.db, whatsapp, log, secretBox }, job, {
@@ -183,8 +196,85 @@ test("a number with no stored token uses the client default", async () => {
       seen.push(i.accessToken);
       return { waMessageId: "wamid.def" };
     },
+    async sendInteractive(): Promise<SendResult> {
+      throw new Error("not used");
+    },
   };
   const job = await queuedReply();
   await sendOutbound({ db: t.db, whatsapp, log }, job, { finalAttempt: false });
   assert.deepEqual(seen, [undefined]);
+});
+
+/** Queues a reply that carries buttons, like the AI will for order confirmations. */
+async function queuedButtons(raw?: object): Promise<OutboundJob> {
+  n += 1;
+  const inbound = await t.seedInbound(`i${n}`, "total?", `92301${String(n).padStart(7, "0")}`);
+  const interactive = raw ?? confirmationButtons("Total Rs 1,060", "english");
+  const messageId = await withTenant(t.db, inbound.clientId, (tx) =>
+    queueOutboundMessage(tx, {
+      clientId: inbound.clientId,
+      conversationId: inbound.conversationId,
+      body: "Total Rs 1,060\n\n1. Yes, confirm\n2. Change order\n3. Cancel",
+      interactive,
+    }),
+  );
+  return { clientId: inbound.clientId, messageId };
+}
+
+/** A client whose button sends fail with `status`, while plain text works. */
+const buttonsFail = (status: number) => {
+  const sent: SendTextInput[] = [];
+  const client: WhatsAppClient = {
+    async sendText(input): Promise<SendResult> {
+      sent.push(input);
+      return { waMessageId: "wamid.plain" };
+    },
+    async sendInteractive(): Promise<SendResult> {
+      throw new WhatsAppSendError(`buttons ${status}`, status);
+    },
+  };
+  return { client, sent };
+};
+
+test("a reply with buttons is sent as buttons, not as text", async () => {
+  const whatsapp = new FakeWhatsAppClient();
+  const job = await queuedButtons();
+  const outcome = await sendOutbound({ db: t.db, whatsapp, log }, job, { finalAttempt: false });
+  assert.equal(outcome, "sent");
+  assert.equal(whatsapp.sentInteractive.length, 1);
+  assert.equal(whatsapp.sent.length, 0);
+  const m = await row(job.messageId);
+  assert.equal(m.type, "interactive");
+  assert.equal(m.status, "sent");
+});
+
+test("if WhatsApp refuses the buttons, the plain-text version is sent instead", async () => {
+  const { client, sent } = buttonsFail(400);
+  const job = await queuedButtons();
+  const outcome = await sendOutbound({ db: t.db, whatsapp: client, log }, job, {
+    finalAttempt: false,
+  });
+  assert.equal(outcome, "sent");
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!.text, /1\. Yes, confirm/);
+  assert.equal((await row(job.messageId)).status, "sent");
+});
+
+test("a temporary error on buttons is retried as buttons, not downgraded", async () => {
+  const { client, sent } = buttonsFail(503);
+  const job = await queuedButtons();
+  await assert.rejects(
+    sendOutbound({ db: t.db, whatsapp: client, log }, job, { finalAttempt: false }),
+  );
+  assert.equal(sent.length, 0);
+  assert.equal((await row(job.messageId)).status, "queued");
+});
+
+test("a corrupt buttons payload still gets the customer's reply, as text", async () => {
+  const whatsapp = new FakeWhatsAppClient();
+  const job = await queuedButtons({ kind: "buttons", body: "x", buttons: [] });
+  const outcome = await sendOutbound({ db: t.db, whatsapp, log }, job, { finalAttempt: false });
+  assert.equal(outcome, "sent");
+  assert.equal(whatsapp.sentInteractive.length, 0);
+  assert.equal(whatsapp.sent.length, 1);
 });

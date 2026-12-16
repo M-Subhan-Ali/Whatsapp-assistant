@@ -35,12 +35,17 @@ export function setupTestDb(label: string) {
       await db.delete(clients).where(eq(clients.id, tenant.clientId));
       await sql.end();
     },
-    async seedInbound(id: string, text: string, from = "923007776666"): Promise<InboundJob> {
+    async seedInbound(
+      id: string,
+      text: string,
+      from = "923007776666",
+      type = "text",
+    ): Promise<InboundJob> {
       const saved = await withTenant(db, tenant.clientId, (tx) =>
         storeInboundMessage(tx, tenant, {
           waMessageId: `wamid.${run}.${id}`,
           from,
-          type: "text",
+          type,
           text,
           sentAt: new Date(),
           raw: {},

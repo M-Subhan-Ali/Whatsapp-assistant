@@ -35,10 +35,14 @@ export async function getInboundContext(tx: Tx, messageId: string): Promise<Inbo
   return row ?? null;
 }
 
-/** Saves a reply as 'queued'. The send job delivers it and flips the status. */
+/**
+ * Saves a reply as 'queued'. The send job delivers it and flips the status.
+ * With `interactive` (buttons or a list) the message is stored as type "interactive": the
+ * payload goes in `raw`, and `body` keeps a plain-text version used if buttons are rejected.
+ */
 export async function queueOutboundMessage(
   tx: Tx,
-  msg: { clientId: string; conversationId: string; body: string },
+  msg: { clientId: string; conversationId: string; body: string; interactive?: object },
 ): Promise<string> {
   const [row] = await tx
     .insert(messages)
@@ -46,8 +50,9 @@ export async function queueOutboundMessage(
       clientId: msg.clientId,
       conversationId: msg.conversationId,
       direction: "outbound",
-      type: "text",
+      type: msg.interactive ? "interactive" : "text",
       body: msg.body,
+      raw: msg.interactive ?? null,
       status: "queued",
     })
     .returning({ id: messages.id });
@@ -57,7 +62,10 @@ export async function queueOutboundMessage(
 export type OutboundForSend = {
   messageId: string;
   status: (typeof messages.$inferSelect)["status"];
+  type: string;
   body: string | null;
+  /** The buttons/list payload when type is "interactive". */
+  raw: unknown;
   customerWaId: string;
   waPhoneNumberId: string;
   accessTokenEncrypted: string | null;
@@ -76,7 +84,9 @@ export async function lockOutboundForSend(
     .select({
       messageId: messages.id,
       status: messages.status,
+      type: messages.type,
       body: messages.body,
+      raw: messages.raw,
       customerWaId: customers.waId,
       waPhoneNumberId: phoneNumbers.waPhoneNumberId,
       accessTokenEncrypted: phoneNumbers.accessTokenEncrypted,
