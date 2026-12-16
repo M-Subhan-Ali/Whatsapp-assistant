@@ -9,6 +9,7 @@
  * Nothing that changes per turn (time, state, draft, history) may appear in the static block.
  */
 
+import { describeOpenStatus, type AfterHoursMode, type OpenStatus } from "./business-hours.ts";
 import { detectLanguage, LANGUAGE_RULES, type CustomerLanguage } from "./language.ts";
 
 export type PromptClient = {
@@ -46,6 +47,10 @@ export type PromptInput = {
   languageRules?: string;
   /** How many recent messages to include. Default 20. */
   maxHistory?: number;
+  /** Whether the business is open right now. Omit if no opening hours are set. */
+  openStatus?: OpenStatus;
+  /** What to do when closed. Default: answer questions only. */
+  afterHoursMode?: AfterHoursMode;
 };
 
 export type BuiltPrompt = {
@@ -135,6 +140,8 @@ export function buildDynamicBlock(input: {
   state: PromptConversationState;
   orderDraft?: { items?: PromptDraftItem[] };
   now: Date;
+  openStatus?: OpenStatus;
+  afterHoursMode?: AfterHoursMode;
 }): string {
   const { client, state, orderDraft, now } = input;
   const local = new Intl.DateTimeFormat("en-GB", {
@@ -155,6 +162,9 @@ export function buildDynamicBlock(input: {
   return [
     "## Right now",
     `Business local time: ${local}`,
+    ...(input.openStatus
+      ? [describeOpenStatus(input.openStatus, input.afterHoursMode ?? "info_only")]
+      : []),
     `Conversation state: ${state}`,
     STATE_GUIDE[state],
     "Order draft:",
