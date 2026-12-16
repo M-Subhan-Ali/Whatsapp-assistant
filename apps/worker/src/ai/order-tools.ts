@@ -19,6 +19,8 @@ export type OrderToolsContext = {
   clientId: string;
   conversationId: string;
   currency: string;
+  /** Set when orders must not be taken right now (closed). Computed once per turn. */
+  closedMessage?: string | null;
 };
 
 /** Money shown to the model comes from here, so the reply can quote it without doing any maths. */
@@ -50,6 +52,13 @@ async function guarded<T extends object>(fn: () => Promise<T>) {
 export function createOrderTools(ctx: OrderToolsContext) {
   const inTenant = <T>(fn: Parameters<typeof withTenant<T>>[2]) =>
     withTenant(ctx.db, ctx.clientId, fn);
+
+  /** Like guarded, but refuses outright while the business is closed and not taking orders. */
+  const whenOpen = <T extends object>(fn: () => Promise<T>) =>
+    guarded(async () => {
+      if (ctx.closedMessage) throw new OrderDraftError(ctx.closedMessage);
+      return fn();
+    });
 
   return {
     search_menu: tool({
@@ -99,7 +108,7 @@ export function createOrderTools(ctx: OrderToolsContext) {
           .max(10),
       }),
       execute: ({ changes }) =>
-        guarded(async () => ({
+        whenOpen(async () => ({
           order: present(
             await inTenant((tx) => updateOrderDraft(tx, ctx.conversationId, changes)),
             ctx.currency,
@@ -125,7 +134,7 @@ export function createOrderTools(ctx: OrderToolsContext) {
         "Call this when you show the customer the final order summary and ask them to confirm. It marks the order as waiting for their yes. Include the items and the total from the result in your message.",
       inputSchema: z.object({}),
       execute: () =>
-        guarded(async () => ({
+        whenOpen(async () => ({
           order: present(
             await inTenant((tx) => requestConfirmation(tx, ctx.conversationId)),
             ctx.currency,
@@ -138,7 +147,7 @@ export function createOrderTools(ctx: OrderToolsContext) {
         "Place the order. Only works after request_confirmation and when the customer's latest message is an explicit yes to the summary. If it says the menu changed, show the new summary and ask again.",
       inputSchema: z.object({}),
       execute: () =>
-        guarded(async () => {
+        whenOpen(async () => {
           const result = await inTenant((tx) =>
             confirmOrder(tx, ctx.conversationId, { isYes: isExplicitYes, currency: ctx.currency }),
           );
