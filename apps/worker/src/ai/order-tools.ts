@@ -1,10 +1,12 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { formatMoney } from "@app/core";
+import { formatMoney, isExplicitYes } from "@app/core";
 import {
+  confirmOrder,
   getOrderSummary,
   InvalidTransitionError,
   OrderDraftError,
+  requestConfirmation,
   searchMenu,
   updateOrderDraft,
   withTenant,
@@ -116,6 +118,44 @@ export function createOrderTools(ctx: OrderToolsContext) {
             ctx.currency,
           ),
         })),
+    }),
+
+    request_confirmation: tool({
+      description:
+        "Call this when you show the customer the final order summary and ask them to confirm. It marks the order as waiting for their yes. Include the items and the total from the result in your message.",
+      inputSchema: z.object({}),
+      execute: () =>
+        guarded(async () => ({
+          order: present(
+            await inTenant((tx) => requestConfirmation(tx, ctx.conversationId)),
+            ctx.currency,
+          ),
+        })),
+    }),
+
+    confirm_order: tool({
+      description:
+        "Place the order. Only works after request_confirmation and when the customer's latest message is an explicit yes to the summary. If it says the menu changed, show the new summary and ask again.",
+      inputSchema: z.object({}),
+      execute: () =>
+        guarded(async () => {
+          const result = await inTenant((tx) =>
+            confirmOrder(tx, ctx.conversationId, { isYes: isExplicitYes, currency: ctx.currency }),
+          );
+          if (result.status === "menu_changed") {
+            return {
+              confirmed: false,
+              message:
+                "Prices or availability changed since the summary. The order was updated and is NOT placed. Show the new summary, call request_confirmation, and ask the customer to confirm again.",
+              order: present(result.summary, ctx.currency),
+            };
+          }
+          return {
+            confirmed: true,
+            orderId: result.orderId,
+            order: present(result.summary, ctx.currency),
+          };
+        }),
     }),
   };
 }
