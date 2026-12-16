@@ -29,6 +29,8 @@ export type AiTurnResult =
       usedFallback: boolean;
       steps: number;
       usage: { inputTokens: number; outputTokens: number };
+      /** Everything the tools returned this turn, as text. Used to check quoted prices. */
+      toolOutputs: string;
     }
   | {
       ok: false;
@@ -79,6 +81,7 @@ async function attempt(
     text,
     usedFallback,
     steps: result.steps.length,
+    toolOutputs: JSON.stringify(result.steps.flatMap((s) => s.toolResults.map((r) => r.output))),
     usage: {
       inputTokens: result.usage.inputTokens ?? 0,
       outputTokens: result.usage.outputTokens ?? 0,
