@@ -280,3 +280,21 @@ export const usageEvents = pgTable(
   },
   (t) => [index("usage_events_client_created_idx").on(t.clientId, t.createdAt)],
 );
+
+// Things the business owner should know about, such as the AI being down or a budget used up.
+// The dashboard shows them later; for now they are recorded and logged.
+export const alerts = pgTable(
+  "alerts",
+  {
+    id: id(),
+    clientId: clientId(),
+    conversationId: uuid("conversation_id").references(() => conversations.id, {
+      onDelete: "set null",
+    }),
+    kind: text("kind").notNull(), // ai_down, cost_ceiling, ...
+    message: text("message").notNull(),
+    createdAt: createdAt(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [index("alerts_client_kind_created_idx").on(t.clientId, t.kind, t.createdAt)],
+);

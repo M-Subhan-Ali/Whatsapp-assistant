@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, count, eq, gt } from "drizzle-orm";
 import type { Tx } from "./tenant.ts";
 import { conversations, customers, messages, phoneNumbers } from "./schema.ts";
 
@@ -42,7 +42,17 @@ export async function getInboundContext(tx: Tx, messageId: string): Promise<Inbo
  */
 export async function queueOutboundMessage(
   tx: Tx,
-  msg: { clientId: string; conversationId: string; body: string; interactive?: object },
+  msg: {
+    clientId: string;
+    conversationId: string;
+    body: string;
+    interactive?: object;
+    /**
+     * Set to "notice" for automatic holding messages ("we will reply soon"). They are sent like
+     * text but do not count as answering the customer, so their question is still answered later.
+     */
+    kind?: "notice";
+  },
 ): Promise<string> {
   const [row] = await tx
     .insert(messages)
@@ -50,7 +60,7 @@ export async function queueOutboundMessage(
       clientId: msg.clientId,
       conversationId: msg.conversationId,
       direction: "outbound",
-      type: msg.interactive ? "interactive" : "text",
+      type: msg.interactive ? "interactive" : (msg.kind ?? "text"),
       body: msg.body,
       raw: msg.interactive ?? null,
       status: "queued",
@@ -114,4 +124,24 @@ export async function markOutboundFailed(tx: Tx, messageId: string, reason: stri
     .update(messages)
     .set({ status: "failed", error: reason })
     .where(eq(messages.id, messageId));
+}
+
+/** Has a holding notice already gone to this customer since `since`? Stops one outage becoming ten notices. */
+export async function hasRecentNotice(
+  tx: Tx,
+  conversationId: string,
+  since: Date,
+): Promise<boolean> {
+  const [row] = await tx
+    .select({ n: count() })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.direction, "outbound"),
+        eq(messages.type, "notice"),
+        gt(messages.createdAt, since),
+      ),
+    );
+  return (row?.n ?? 0) > 0;
 }

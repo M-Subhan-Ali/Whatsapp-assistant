@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ne } from "drizzle-orm";
 import type { Tx } from "./tenant.ts";
 import { conversations, messages } from "./schema.ts";
 import type { ConversationState } from "./conversation-state.ts";
@@ -37,7 +37,14 @@ export async function claimPendingInbound(
   const [lastReply] = await tx
     .select({ createdAt: messages.createdAt })
     .from(messages)
-    .where(and(eq(messages.conversationId, conversationId), eq(messages.direction, "outbound")))
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.direction, "outbound"),
+        // A "we will reply soon" notice is not an answer: the question is still waiting.
+        ne(messages.type, "notice"),
+      ),
+    )
     .orderBy(desc(messages.createdAt))
     .limit(1);
 

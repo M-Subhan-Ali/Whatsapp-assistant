@@ -112,3 +112,22 @@ test("an unknown conversation is an error", async () => {
     /not found/,
   );
 });
+
+test("a holding notice does not count as answering the customer", async () => {
+  await db
+    .update(conversations)
+    .set({ state: "browsing" })
+    .where(eq(conversations.id, conversationId));
+  const q = await say("inbound", "q");
+  n += 1;
+  await db.insert(messages).values({
+    clientId,
+    conversationId,
+    direction: "outbound",
+    type: "notice",
+    body: "we will reply soon",
+    createdAt: new Date(base + n * 1000),
+  });
+  const res = await claim(q);
+  assert.equal(res.action, "reply"); // still waiting for a real answer
+});
