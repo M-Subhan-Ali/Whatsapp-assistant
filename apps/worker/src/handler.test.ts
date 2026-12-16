@@ -208,3 +208,16 @@ test("a tapped button counts as what the customer said", async () => {
   assert.equal(queued.length, 1);
   assert.deepEqual(await outboundBodies(tap.conversationId), ["Received: Cancel"]);
 });
+
+test("a long backlog is cut to the latest messages in one turn", async () => {
+  const deps = { db: t.db, log, enqueueOutbound: async () => {} };
+  const from = "923007779999";
+  let last!: Awaited<ReturnType<typeof t.seedInbound>>;
+  for (let i = 1; i <= 14; i++) last = await t.seedInbound(`flood${i}`, `msg ${i}`, from);
+  await handleInbound(deps, last);
+  const [body] = await outboundBodies(last.conversationId);
+  const lines = body!.replace("Received: ", "").split("\n");
+  assert.equal(lines.length, 10);
+  assert.equal(lines[0], "msg 5");
+  assert.equal(lines[9], "msg 14");
+});
