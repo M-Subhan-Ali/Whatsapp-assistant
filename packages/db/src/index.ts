@@ -11,3 +11,4 @@ export * from "./knowledge.ts";
 export * from "./demo-business.ts";
 export * from "./conversation-state.ts";
 export * from "./order-draft.ts";
+export * from "./confirm-order.ts";

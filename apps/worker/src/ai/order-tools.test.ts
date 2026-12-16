@@ -9,6 +9,7 @@ import {
   customers,
   DEMO_KNOWLEDGE,
   importKnowledge,
+  messages,
   phoneNumbers,
   withTenant,
 } from "@app/db";
@@ -57,6 +58,8 @@ const opts = { toolCallId: "t", messages: [] };
 type Reply = {
   ok: boolean;
   error: string;
+  confirmed: boolean;
+  orderId: string;
   results: { itemId: string; name: string; price: string | null }[];
   order: {
     state: string;
@@ -170,4 +173,43 @@ test("the tool schema rejects bad input before it reaches the database", async (
     { changes: [{ action: "delete", itemId: "00000000-0000-4000-8000-000000000000" }] },
   ];
   for (const input of bad) assert.equal(schema.safeParse(input).success, false);
+});
+
+let msgNo = 0;
+const customerSays = async (body: string) => {
+  msgNo += 1;
+  await db.insert(messages).values({
+    clientId,
+    conversationId,
+    direction: "inbound",
+    body,
+    waMessageId: `wamid.tools.${run}.${msgNo}`,
+    createdAt: new Date(Date.now() + msgNo * 1000),
+  });
+};
+
+test("confirm_order is refused until the summary was requested", async () => {
+  await customerSays("yes");
+  const res = await call("confirm_order", {});
+  assert.equal(res.ok, false);
+  assert.match(res.error, /cannot confirm/);
+});
+
+test("request_confirmation then a non-yes message does not place the order", async () => {
+  const req = await call("request_confirmation", {});
+  assert.equal(req.order.state, "awaiting_confirmation");
+  await customerSays("kitna time lagega?");
+  const res = await call("confirm_order", {});
+  assert.equal(res.ok, false);
+  assert.match(res.error, /explicit yes/);
+});
+
+test("an explicit yes places the order, and repeating it is harmless", async () => {
+  await customerSays("ji haan");
+  const first = await call("confirm_order", {});
+  assert.equal(first.ok, true);
+  assert.equal(first.confirmed, true);
+  assert.equal(first.order.total, "Rs 2,460");
+  const again = await call("confirm_order", {});
+  assert.equal(again.orderId, first.orderId);
 });

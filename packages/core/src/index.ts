@@ -6,3 +6,4 @@ export * from "./window.ts";
 export * from "./secrets.ts";
 export * from "./prompt.ts";
 export * from "./language.ts";
+export * from "./confirmation.ts";
