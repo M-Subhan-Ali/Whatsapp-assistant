@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { createLogger } from "@app/core";
-import { conversations, messages } from "@app/db";
+import { conversations, handoffs, messages } from "@app/db";
 import type { OutboundJob } from "@app/db";
 import { handleInbound } from "./handler.ts";
 import { setupTestDb } from "./test-helpers.ts";
@@ -73,4 +73,51 @@ test("throws when the message does not exist so the job is retried", async () =>
     ),
     /not found/,
   );
+});
+
+test("a refund demand is handed to the owner with a notice, without the AI", async () => {
+  const queued: OutboundJob[] = [];
+  const job = await t.seedInbound("4", "mujhe refund chahiye", "923007772222");
+  await handleInbound({ db: t.db, log, enqueueOutbound: async (j) => void queued.push(j) }, job);
+
+  const [conv] = await t.db
+    .select()
+    .from(conversations)
+    .where(eq(conversations.id, job.conversationId));
+  assert.equal(conv!.state, "handed_off");
+  const [h] = await t.db.select().from(handoffs).where(eq(handoffs.conversationId, conv!.id));
+  assert.equal(h!.reason, "refund");
+  assert.equal(h!.status, "open");
+
+  const out = (
+    await t.db.select().from(messages).where(eq(messages.conversationId, conv!.id))
+  ).filter((m) => m.direction === "outbound");
+  assert.equal(out.length, 1);
+  assert.match(out[0]!.body!, /Aap ka paigham/);
+  assert.equal(queued.length, 1);
+});
+
+test("after a handoff, further messages get no reply and no second handoff", async () => {
+  const queued: OutboundJob[] = [];
+  const first = await t.seedInbound("5", "I want to speak to the manager", "923007773333");
+  await handleInbound({ db: t.db, log, enqueueOutbound: async (j) => void queued.push(j) }, first);
+  const second = await t.seedInbound("6", "hello??", "923007773333");
+  await handleInbound({ db: t.db, log, enqueueOutbound: async (j) => void queued.push(j) }, second);
+
+  assert.equal(queued.length, 1); // only the first notice
+  const all = await t.db
+    .select()
+    .from(handoffs)
+    .where(eq(handoffs.conversationId, first.conversationId));
+  assert.equal(all.length, 1);
+});
+
+test("a normal message is not handed off", async () => {
+  const job = await t.seedInbound("7", "biryani kitne ki hai?", "923007774444");
+  await handleInbound({ db: t.db, log, enqueueOutbound: async () => {} }, job);
+  const [conv] = await t.db
+    .select()
+    .from(conversations)
+    .where(eq(conversations.id, job.conversationId));
+  assert.equal(conv!.state, "browsing");
 });

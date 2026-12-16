@@ -187,7 +187,8 @@ export async function updateOrderDraft(
 
   await tx
     .update(conversations)
-    .set({ orderDraft: { items }, state, updatedAt: new Date() })
+    // A successful change means the bot understood the customer, so the failure streak ends.
+    .set({ orderDraft: { items }, state, failedAttempts: 0, updatedAt: new Date() })
     .where(eq(conversations.id, conversationId));
   return summarizeDraft(state, { items });
 }

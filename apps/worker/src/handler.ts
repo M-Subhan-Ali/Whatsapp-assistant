@@ -1,5 +1,5 @@
-import type { Logger } from "@app/core";
-import { getInboundContext, queueOutboundMessage, withTenant } from "@app/db";
+import { detectEscalation, handoffNotice, type Logger } from "@app/core";
+import { getInboundContext, handOffConversation, queueOutboundMessage, withTenant } from "@app/db";
 import type { Db, InboundJob, OutboundJob } from "@app/db";
 import { buildTestReply } from "./reply.ts";
 
@@ -23,6 +23,29 @@ export async function handleInbound(deps: HandlerDeps, job: InboundJob): Promise
   if (ctx.direction !== "inbound") return;
   if (ctx.conversationState === "handed_off") {
     log.info({ conversationId: ctx.conversationId }, "conversation handed off, staying silent");
+    return;
+  }
+
+  // Complaints, refund demands and requests for a person go straight to the owner,
+  // before any AI runs: it is free, instant, and cannot be argued out of it.
+  const reason = ctx.type === "text" && ctx.body ? detectEscalation(ctx.body) : null;
+  if (reason) {
+    await withTenant(db, job.clientId, async (tx) => {
+      const { alreadyHandedOff } = await handOffConversation(
+        tx,
+        ctx.conversationId,
+        reason,
+        "Flagged from the customer's message",
+      );
+      if (alreadyHandedOff) return;
+      const messageId = await queueOutboundMessage(tx, {
+        clientId: job.clientId,
+        conversationId: ctx.conversationId,
+        body: handoffNotice(ctx.body!),
+      });
+      await deps.enqueueOutbound({ clientId: job.clientId, messageId });
+    });
+    log.info({ conversationId: ctx.conversationId, reason }, "handed off to the owner");
     return;
   }
 
