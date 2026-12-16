@@ -12,28 +12,8 @@ export type ClaimResult =
   | { action: "reply"; state: ConversationState; pending: PendingMessage[] }
   | { action: "skip"; reason: "handed_off" | "already_answered" | "superseded" };
 
-/**
- * Decides whether this job should produce a reply, and for which messages. Every inbound
- * message queues a job, but only one job per burst answers:
- *  - If a newer customer message exists, a later job will answer; this one steps aside.
- *  - If a reply was already queued after this message, it was answered (a retry or duplicate).
- *  - Otherwise it answers ALL messages the customer sent since the last reply, as one turn.
- * The conversation row is locked, so two jobs for the same chat cannot both reply.
- * Call inside withTenant, in the same transaction that queues the reply.
- */
-export async function claimPendingInbound(
-  tx: Tx,
-  conversationId: string,
-  messageId: string,
-): Promise<ClaimResult> {
-  const [conversation] = await tx
-    .select({ state: conversations.state })
-    .from(conversations)
-    .where(eq(conversations.id, conversationId))
-    .for("update");
-  if (!conversation) throw new Error(`conversation not found: ${conversationId}`);
-  if (conversation.state === "handed_off") return { action: "skip", reason: "handed_off" };
-
+/** Customer messages not yet answered: everything after the last real reply. */
+async function loadPending(tx: Tx, conversationId: string): Promise<PendingMessage[]> {
   const [lastReply] = await tx
     .select({ createdAt: messages.createdAt })
     .from(messages)
@@ -48,7 +28,7 @@ export async function claimPendingInbound(
     .orderBy(desc(messages.createdAt))
     .limit(1);
 
-  const pending = await tx
+  return tx
     .select({
       id: messages.id,
       type: messages.type,
@@ -64,11 +44,54 @@ export async function claimPendingInbound(
       ),
     )
     .orderBy(asc(messages.createdAt), asc(messages.id));
+}
 
+/**
+ * Decides whether this job should produce a reply, and for which messages. Every inbound
+ * message queues a job, but only one job per burst answers:
+ *  - If a newer customer message exists, a later job will answer; this one steps aside.
+ *  - If a reply was already queued after this message, it was answered (a retry or duplicate).
+ *  - Otherwise it answers ALL messages the customer sent since the last reply, as one turn.
+ * The conversation row is locked while the transaction is open. Call inside withTenant.
+ */
+export async function claimPendingInbound(
+  tx: Tx,
+  conversationId: string,
+  messageId: string,
+): Promise<ClaimResult> {
+  const [conversation] = await tx
+    .select({ state: conversations.state })
+    .from(conversations)
+    .where(eq(conversations.id, conversationId))
+    .for("update");
+  if (!conversation) throw new Error(`conversation not found: ${conversationId}`);
+  if (conversation.state === "handed_off") return { action: "skip", reason: "handed_off" };
+
+  const pending = await loadPending(tx, conversationId);
   const target = pending.find((m) => m.id === messageId);
   if (!target) return { action: "skip", reason: "already_answered" };
   if (pending.some((m) => m.createdAt > target.createdAt)) {
     return { action: "skip", reason: "superseded" };
   }
   return { action: "reply", state: conversation.state, pending };
+}
+
+/**
+ * Used right before a reply is queued, after a slow AI turn that ran with no lock held.
+ * Locks the chat and returns which messages are still waiting for an answer. If they are not
+ * exactly the messages the turn saw, the customer wrote again meanwhile: the reply is stale and
+ * must be discarded, because the newer message's job will answer everything together.
+ */
+export async function lockPendingForCommit(
+  tx: Tx,
+  conversationId: string,
+): Promise<{ state: ConversationState; pendingIds: string[] }> {
+  const [conversation] = await tx
+    .select({ state: conversations.state })
+    .from(conversations)
+    .where(eq(conversations.id, conversationId))
+    .for("update");
+  if (!conversation) throw new Error(`conversation not found: ${conversationId}`);
+  const pending = await loadPending(tx, conversationId);
+  return { state: conversation.state, pendingIds: pending.map((m) => m.id) };
 }
