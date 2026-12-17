@@ -16,3 +16,4 @@ export * from "./fallback.ts";
 export * from "./ogg-opus.ts";
 export * from "./media.ts";
 export * from "./ogg-opus-fixture.ts";
+export * from "./speech-to-text.ts";
