@@ -1,19 +1,32 @@
-import { isWithinServiceWindow } from "@app/core";
+import {
+  describeWeeklyHours,
+  isWithinServiceWindow,
+  parseWeeklyHours,
+  validateHoursForm,
+  validateItemForm,
+} from "@app/core";
 import {
   changeOrderStatus,
   countChats,
+  createItem,
   countHandoffs,
   countOrders,
   getChat,
   getClientProfile,
+  getHours,
+  getItem,
   getTodaySummary,
   listChats,
   listHandoffs,
+  listKnowledge,
   listOrders,
   resolveHandoff,
   resumeConversation,
+  saveHours,
   sendOwnerReply,
+  setItemAvailable,
   takeOverChat,
+  updateItem,
   withTenant,
   type ChatFilter,
   type HandoffStatus,
@@ -55,6 +68,19 @@ import {
   isHandoffStatus,
   type HandoffNoticeCode,
 } from "./handoffs.ts";
+import {
+  emptyItemForm,
+  formValuesFor,
+  hoursFormBody,
+  hoursFormValues,
+  isEditableKind,
+  isMenuKind,
+  isMenuNotice,
+  itemFormBody,
+  menuBody,
+  type ItemFormValues,
+  type MenuNoticeCode,
+} from "./menu.ts";
 import { layout, loginPage } from "./pages.ts";
 import { todayBody } from "./today.ts";
 
@@ -348,7 +374,259 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     },
   );
 
+  // ---------------------------------------------------------------- menu and knowledge
+
+  const backToMenu = (c: Context, kind: string, code: MenuNoticeCode) =>
+    c.redirect(`/owner/menu?kind=${kind}&msg=${code}`, 303);
+
+  /** Pulls the text fields out of a submitted form; anything that is not text is ignored. */
+  const textFields = (form: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(form).filter((e): e is [string, string] => typeof e[1] === "string"),
+    );
+
+  app.get("/menu", requireStaff(deps), requireCan("toggle_availability"), async (c) => {
+    const staff = c.get("staff");
+    const requested = c.req.query("kind");
+    const kind = isMenuKind(requested) ? requested : "menu_item";
+    const msg = c.req.query("msg");
+
+    const { items, hours, client } = await withTenant(deps.db, staff.clientId, async (tx) => ({
+      items: kind === "hours" ? [] : await listKnowledge(tx, { kind, includeUnavailable: true }),
+      hours: kind === "hours" ? await getHours(tx) : null,
+      client: await getClientProfile(tx, staff.clientId),
+    }));
+    return c.html(
+      layout({
+        title: "Menu",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/menu",
+        body: menuBody({
+          kind,
+          items,
+          hours,
+          role: staff.role,
+          currency: client.currency,
+          notice: isMenuNotice(msg) ? msg : undefined,
+        }),
+      }),
+    );
+  });
+
+  app.post(
+    "/menu/:id/availability",
+    requireStaff(deps),
+    requireCan("toggle_availability"),
+    async (c) => {
+      const staff = c.get("staff");
+      const id = c.req.param("id");
+      const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+      const kind = isMenuKind(form.kind) ? form.kind : "menu_item";
+      if (!UUID.test(id) || (form.available !== "true" && form.available !== "false")) {
+        return backToMenu(c, kind, "not_found");
+      }
+      const available = form.available === "true";
+
+      const done = await withTenant(deps.db, staff.clientId, async (tx) => {
+        const item = await getItem(tx, id);
+        // Only things that are sold can be sold out; FAQs, policies and hours are not.
+        if (!item || (item.kind !== "menu_item" && item.kind !== "service")) return false;
+        return (await setItemAvailable(tx, id, available)).ok;
+      });
+      return backToMenu(c, kind, done ? (available ? "shown" : "hidden") : "not_found");
+    },
+  );
+
+  app.get("/menu/new", requireStaff(deps), requireCan("edit_menu"), async (c) => {
+    const staff = c.get("staff");
+    const kind = c.req.query("kind");
+    if (!isEditableKind(kind)) return c.redirect("/owner/menu", 303);
+    const client = await withTenant(deps.db, staff.clientId, (tx) =>
+      getClientProfile(tx, staff.clientId),
+    );
+    return c.html(
+      layout({
+        title: "Add",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/menu",
+        body: itemFormBody({
+          kind,
+          values: emptyItemForm(),
+          errors: {},
+          action: `/owner/menu/new?kind=${kind}`,
+          editing: false,
+          currency: client.currency,
+        }),
+      }),
+    );
+  });
+
+  app.post("/menu/new", requireStaff(deps), requireCan("edit_menu"), async (c) => {
+    const staff = c.get("staff");
+    const kind = c.req.query("kind");
+    if (!isEditableKind(kind)) return c.redirect("/owner/menu", 303);
+    const form = textFields(await c.req.parseBody().catch(() => ({})));
+    const checked = validateItemForm(kind, form);
+
+    const client = await withTenant(deps.db, staff.clientId, (tx) =>
+      getClientProfile(tx, staff.clientId),
+    );
+    const again = (errors: Record<string, string>) =>
+      c.html(
+        layout({
+          title: "Add",
+          role: staff.role,
+          email: staff.email,
+          current: "/owner/menu",
+          body: itemFormBody({
+            kind,
+            values: rawValues(form),
+            errors,
+            action: `/owner/menu/new?kind=${kind}`,
+            editing: false,
+            currency: client.currency,
+          }),
+        }),
+        422,
+      );
+    if (!checked.ok) return again(checked.errors);
+
+    const result = await withTenant(deps.db, staff.clientId, (tx) =>
+      createItem(tx, staff.clientId, checked.value),
+    );
+    if (!result.ok) return again({ name: "You already have one with this name." });
+    return backToMenu(c, kind, "created");
+  });
+
+  app.get("/menu/hours", requireStaff(deps), requireCan("edit_menu"), async (c) => {
+    const staff = c.get("staff");
+    const hours = await withTenant(deps.db, staff.clientId, (tx) => getHours(tx));
+    return c.html(
+      layout({
+        title: "Opening hours",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/menu",
+        body: hoursFormBody({
+          values: hoursFormValues(parseWeeklyHours(hours?.data)),
+          errors: {},
+        }),
+      }),
+    );
+  });
+
+  app.post("/menu/hours", requireStaff(deps), requireCan("edit_menu"), async (c) => {
+    const staff = c.get("staff");
+    const form = textFields(await c.req.parseBody().catch(() => ({})));
+    const checked = validateHoursForm(form);
+    if (!checked.ok) {
+      return c.html(
+        layout({
+          title: "Opening hours",
+          role: staff.role,
+          email: staff.email,
+          current: "/owner/menu",
+          body: hoursFormBody({ values: form, errors: checked.errors }),
+        }),
+        422,
+      );
+    }
+    await withTenant(deps.db, staff.clientId, (tx) =>
+      saveHours(tx, staff.clientId, {
+        week: checked.week,
+        description: describeWeeklyHours(checked.week),
+      }),
+    );
+    return backToMenu(c, "hours", "hours_saved");
+  });
+
+  app.get("/menu/:id/edit", requireStaff(deps), requireCan("edit_menu"), async (c) => {
+    const staff = c.get("staff");
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return c.text("Not found", 404);
+    const { item, client } = await withTenant(deps.db, staff.clientId, async (tx) => ({
+      item: await getItem(tx, id),
+      client: await getClientProfile(tx, staff.clientId),
+    }));
+    if (!item || !isEditableKind(item.kind)) return c.text("Not found", 404);
+    return c.html(
+      layout({
+        title: "Edit",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/menu",
+        body: itemFormBody({
+          kind: item.kind,
+          values: formValuesFor(item),
+          errors: {},
+          action: `/owner/menu/${id}/edit`,
+          editing: true,
+          currency: client.currency,
+        }),
+      }),
+    );
+  });
+
+  app.post("/menu/:id/edit", requireStaff(deps), requireCan("edit_menu"), async (c) => {
+    const staff = c.get("staff");
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return c.text("Not found", 404);
+    const form = textFields(await c.req.parseBody().catch(() => ({})));
+
+    const { item, client } = await withTenant(deps.db, staff.clientId, async (tx) => ({
+      item: await getItem(tx, id),
+      client: await getClientProfile(tx, staff.clientId),
+    }));
+    if (!item || !isEditableKind(item.kind)) return c.text("Not found", 404);
+    const kind = item.kind;
+
+    const again = (errors: Record<string, string>) =>
+      c.html(
+        layout({
+          title: "Edit",
+          role: staff.role,
+          email: staff.email,
+          current: "/owner/menu",
+          body: itemFormBody({
+            kind,
+            values: rawValues(form),
+            errors,
+            action: `/owner/menu/${id}/edit`,
+            editing: true,
+            currency: client.currency,
+          }),
+        }),
+        422,
+      );
+
+    const checked = validateItemForm(kind, form);
+    if (!checked.ok) return again(checked.errors);
+    const result = await withTenant(deps.db, staff.clientId, (tx) =>
+      updateItem(tx, id, checked.value),
+    );
+    if (!result.ok) {
+      return result.error === "duplicate_name"
+        ? again({ name: "You already have one with this name." })
+        : c.text("Not found", 404);
+    }
+    return backToMenu(c, kind, "updated");
+  });
+
   return app;
+}
+
+/** What the owner typed, handed back to the form so nothing is lost when there is an error. */
+function rawValues(form: Record<string, string>): ItemFormValues {
+  return {
+    name: form.name ?? "",
+    description: form.description ?? "",
+    price: form.price ?? "",
+    duration: form.duration ?? "",
+    aliases: form.aliases ?? "",
+    available: form.available === "on" || form.available === "true",
+  };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

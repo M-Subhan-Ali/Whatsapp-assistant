@@ -73,6 +73,7 @@ test("an owner can do everything", () => {
     "take_over_chat",
     "resolve_handoff",
     "view_results",
+    "toggle_availability",
     ...OWNER_ONLY_ACTIONS,
   ];
   for (const action of actions) assert.equal(can("owner", action), true, action);
@@ -87,6 +88,7 @@ test("staff handle daily work but cannot change the setup", () => {
     "take_over_chat",
     "resolve_handoff",
     "view_results",
+    "toggle_availability",
   ] as Action[]) {
     assert.equal(can("staff", action), true, action);
   }

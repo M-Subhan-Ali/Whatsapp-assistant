@@ -20,7 +20,7 @@ const STYLES = raw(`
   h1 { font-size:1.4rem; margin:.5rem 0 1rem; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:.75rem; padding:1rem; margin-bottom:1rem; }
   label { display:block; font-weight:600; margin:.75rem 0 .25rem; }
-  input[type=email], input[type=password], input[type=text] { width:100%; padding:.65rem .75rem; font:inherit; border:1px solid #b9c2cb; border-radius:.5rem; }
+  input[type=email], input[type=password], input[type=text], input[type=number] { width:100%; padding:.65rem .75rem; font:inherit; border:1px solid #b9c2cb; border-radius:.5rem; }
   button { font:inherit; padding:.65rem 1rem; border:0; border-radius:.5rem; background:var(--brand); color:#fff; cursor:pointer; }
   button.link { background:none; color:var(--muted); padding:.25rem .5rem; text-decoration:underline; }
   .error { color:var(--bad); background:#fef3f2; border:1px solid #fecdca; padding:.6rem .75rem; border-radius:.5rem; margin:.75rem 0; }
@@ -65,6 +65,15 @@ const STYLES = raw(`
   .status-ready { background:#e7f7ee; color:#05603a; }
   .status-cancelled { background:#fef3f2; color:var(--bad); }
   a.button-link { display:inline-block; padding:.65rem 1rem; border-radius:.5rem; background:#fff; color:var(--ink); border:1px solid #b9c2cb; text-decoration:none; }
+  input[type=time] { padding:.45rem .5rem; font:inherit; border:1px solid #b9c2cb; border-radius:.5rem; }
+  .field { margin-bottom:.5rem; }
+  .field-error { color:var(--bad); font-size:.85rem; margin-top:.25rem; }
+  label.check { display:inline-flex; align-items:center; gap:.4rem; font-weight:400; margin:0; }
+  .hours-row { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; padding:.5rem 0; border-top:1px solid var(--line); }
+  .hours-row:first-of-type { border-top:0; }
+  .hours-day { width:6.5rem; }
+  .row-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; justify-content:flex-end; }
+  li.dim strong { color:var(--muted); }
   .badge { display:inline-block; font-size:.78rem; padding:.05rem .5rem; border-radius:999px; background:#eef4f1; color:var(--brand); margin:0 .25rem; }
 `);
 
@@ -76,6 +85,7 @@ export const NAV: NavItem[] = [
   { href: "/owner/orders", label: "Orders", needs: "view_orders" },
   { href: "/owner/chats", label: "Chats", needs: "view_conversations" },
   { href: "/owner/handoffs", label: "Handoffs", needs: "resolve_handoff" },
+  { href: "/owner/menu", label: "Menu", needs: "toggle_availability" },
 ];
 
 type Page = { title: string; role: Role; email: string; current: string; body: unknown };
