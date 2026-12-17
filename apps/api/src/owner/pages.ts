@@ -27,6 +27,17 @@ const STYLES = raw(`
   .muted { color:var(--muted); }
   .login { max-width:24rem; margin:3rem auto; }
   form.inline { display:inline; }
+  h2 { font-size:1.05rem; margin:0 0 .5rem; }
+  .small { font-size:.85rem; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(9.5rem,1fr)); gap:.75rem; margin-bottom:1rem; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:.75rem; padding:.75rem 1rem; }
+  .tile-value { font-size:1.6rem; font-weight:700; line-height:1.2; }
+  .tile-label { font-weight:600; }
+  ul.rows { list-style:none; margin:0; padding:0; }
+  ul.rows li { display:flex; justify-content:space-between; gap:1rem; padding:.6rem 0; border-top:1px solid var(--line); }
+  ul.rows li:first-child { border-top:0; }
+  .amount { font-weight:700; white-space:nowrap; }
+  .badge { display:inline-block; font-size:.78rem; padding:.05rem .5rem; border-radius:999px; background:#eef4f1; color:var(--brand); margin:0 .25rem; }
 `);
 
 export type NavItem = { href: string; label: string; needs: Action };
@@ -117,13 +128,4 @@ export function loginPage(opts: { error?: string; email?: string }) {
         </main>
       </body>
     </html>`;
-}
-
-/** Placeholder for the Today screen, replaced when that screen is built. */
-export function homeBody(staff: { email: string; role: Role }) {
-  return html`<h1>Welcome</h1>
-    <div class="card">
-      <p>You are signed in as <strong>${staff.email}</strong> (${staff.role}).</p>
-      <p class="muted">The Today, Orders and Chats screens appear here as they are built.</p>
-    </div>`;
 }

@@ -1,14 +1,17 @@
+import { getClientProfile, getTodaySummary, withTenant } from "@app/db";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { login, logout, staffForToken, type AuthDeps } from "./auth.ts";
 import {
+  requireCan,
   requireStaff,
   sameOriginOnly,
   securityHeaders,
   SESSION_COOKIE,
   type OwnerEnv,
 } from "./middleware.ts";
-import { homeBody, layout, loginPage } from "./pages.ts";
+import { layout, loginPage } from "./pages.ts";
+import { todayBody } from "./today.ts";
 
 export type OwnerDeps = AuthDeps & {
   /** Send the login cookie only over HTTPS. True in production. */
@@ -65,15 +68,22 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     return c.redirect("/owner/login", 303);
   });
 
-  app.get("/", requireStaff(deps), (c) => {
+  app.get("/", requireStaff(deps), requireCan("view_today"), async (c) => {
     const staff = c.get("staff");
+    const now = (deps.now ?? (() => new Date()))();
+    // Everything below runs as this person's business only (row-level security).
+    const { client, summary } = await withTenant(deps.db, staff.clientId, async (tx) => {
+      const client = await getClientProfile(tx, staff.clientId);
+      const summary = await getTodaySummary(tx, { timeZone: client.timezone, now });
+      return { client, summary };
+    });
     return c.html(
       layout({
         title: "Today",
         role: staff.role,
         email: staff.email,
         current: "/owner",
-        body: homeBody(staff),
+        body: todayBody(summary, { now, timeZone: client.timezone, currency: client.currency }),
       }),
     );
   });

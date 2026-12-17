@@ -1,5 +1,6 @@
 import { and, eq, gte, sql } from "drizzle-orm";
 import type { Tx } from "./tenant.ts";
+import { startOfLocalDay } from "./local-day.ts";
 import { usageEvents } from "./schema.ts";
 
 export type LlmUsage = {
@@ -42,11 +43,15 @@ export async function getSpendTodayMicros(
   timeZone: string,
   now: Date,
 ): Promise<number> {
-  const startOfDay = sql`(date_trunc('day', ${now.toISOString()}::timestamptz at time zone ${timeZone}) at time zone ${timeZone})`;
   const [row] = await tx
     .select({ total: sql<string | null>`sum(${usageEvents.costMicros})` })
     .from(usageEvents)
-    .where(and(eq(usageEvents.clientId, clientId), gte(usageEvents.createdAt, startOfDay)));
+    .where(
+      and(
+        eq(usageEvents.clientId, clientId),
+        gte(usageEvents.createdAt, startOfLocalDay(now, timeZone)),
+      ),
+    );
   return Number(row?.total ?? 0);
 }
 
