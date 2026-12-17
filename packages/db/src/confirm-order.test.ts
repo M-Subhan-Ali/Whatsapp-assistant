@@ -32,12 +32,18 @@ const ids: Record<string, string> = {};
 const isYes = (t: string) => /^(yes|haan)$/i.test(t.trim());
 const confirm = () =>
   withTenant(db, clientId, (tx) => confirmOrder(tx, conversationId, { isYes, currency: "PKR" }));
-const request = () => withTenant(db, clientId, (tx) => requestConfirmation(tx, conversationId));
+const request = async () => {
+  await pause();
+  return withTenant(db, clientId, (tx) => requestConfirmation(tx, conversationId));
+};
 const add = (name: string, qty: number) =>
   withTenant(db, clientId, (tx) =>
     updateOrderDraft(tx, conversationId, [{ action: "add", itemId: ids[name]!, qty }]),
   );
+/** Real time moves a little between steps, so message times are strictly increasing. */
+const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
 const customerSays = async (body: string) => {
+  await pause();
   n += 1;
   await db.insert(messages).values({
     clientId,
@@ -45,7 +51,33 @@ const customerSays = async (body: string) => {
     direction: "inbound",
     body,
     waMessageId: `wamid.confirm.${run}.${n}`,
-    createdAt: new Date(Date.now() + n * 1000),
+    createdAt: new Date(),
+  });
+};
+/** A voice note: no typed body, only what it was transcribed as. */
+const customerSendsVoiceNote = async (transcript: string) => {
+  await pause();
+  n += 1;
+  await db.insert(messages).values({
+    clientId,
+    conversationId,
+    direction: "inbound",
+    type: "audio",
+    transcript,
+    waMessageId: `wamid.confirm.${run}.${n}`,
+    createdAt: new Date(),
+  });
+};
+/** The bot's reply that shows the customer the order summary. */
+const botShowsSummary = async () => {
+  await pause();
+  n += 1;
+  await db.insert(messages).values({
+    clientId,
+    conversationId,
+    direction: "outbound",
+    body: "2 x Chicken Biryani = Rs 900. Confirm?",
+    createdAt: new Date(),
   });
 };
 const reset = () =>
@@ -107,6 +139,7 @@ test("requesting confirmation moves the chat to awaiting_confirmation", async ()
 });
 
 test("anything other than an explicit yes does not confirm", async () => {
+  await botShowsSummary();
   await customerSays("what is the total?");
   await assert.rejects(confirm(), OrderDraftError);
   assert.equal(await orderCount(), 0);
@@ -146,6 +179,7 @@ test("if the price changed after the summary, the customer must confirm again", 
   await reset();
   await add("Naan", 2); // Rs 40 each
   await request();
+  await botShowsSummary();
   await db
     .update(knowledgeItems)
     .set({ priceMinor: 5000 })
@@ -159,6 +193,7 @@ test("if the price changed after the summary, the customer must confirm again", 
   assert.equal(await orderCount(), 1); // still only the first order
 
   await request();
+  await botShowsSummary();
   await customerSays("yes");
   const final = await confirm();
   assert.equal(final.status, "confirmed");
@@ -174,6 +209,7 @@ test("an item that became unavailable is dropped and needs a fresh confirmation"
   await add("Kheer", 1);
   await add("Raita", 1);
   await request();
+  await botShowsSummary();
   await db
     .update(knowledgeItems)
     .set({ available: false })
@@ -198,4 +234,60 @@ test("a handed-off chat cannot be confirmed", async () => {
     .where(eq(conversations.id, conversationId));
   await customerSays("yes");
   await assert.rejects(confirm(), InvalidTransitionError);
+});
+
+test("a yes typed before the summary was shown cannot be reused to place the order", async () => {
+  await reset();
+  await add("Chicken Biryani", 2);
+  await customerSays("yes"); // said earlier, about something else
+  await request();
+
+  // The summary has not gone out yet: the order must not be placed.
+  await assert.rejects(confirm(), /has not seen the summary yet/);
+  // It went out, but the customer has not answered it.
+  await botShowsSummary();
+  await assert.rejects(confirm(), /has not answered since the summary/);
+  assert.equal(await orderCount(), 2);
+
+  await customerSays("yes"); // the real answer
+  assert.equal((await confirm()).status, "confirmed");
+  assert.equal(await orderCount(), 3);
+});
+
+test("a spoken yes in a voice note never places the order, a typed one does", async () => {
+  await reset();
+  await add("Naan", 2);
+  await request();
+  await botShowsSummary();
+
+  await customerSendsVoiceNote("haan");
+  await assert.rejects(confirm(), /voice note; a spoken yes is not enough/);
+  const [still] = await db.select().from(conversations).where(eq(conversations.id, conversationId));
+  assert.equal(still!.state, "awaiting_confirmation");
+
+  await customerSays("yes");
+  assert.equal((await confirm()).status, "confirmed");
+});
+
+test("changing the order after the summary needs a new summary and a new answer", async () => {
+  await reset();
+  await add("Naan", 2);
+  await request();
+  await botShowsSummary();
+  await add("Raita", 1); // the customer changed their mind: back to building the order
+  await request(); // a new summary is prepared
+  await customerSays("yes"); // answers the OLD summary, not the new one
+
+  await assert.rejects(confirm(), /has not seen the summary yet/);
+});
+
+test("a confirmation state with no recorded summary time is refused", async () => {
+  await reset();
+  await add("Naan", 1);
+  await db
+    .update(conversations)
+    .set({ state: "awaiting_confirmation" })
+    .where(eq(conversations.id, conversationId));
+  await customerSays("yes");
+  await assert.rejects(confirm(), /never requested/);
 });

@@ -176,7 +176,10 @@ test("the tool schema rejects bad input before it reaches the database", async (
 });
 
 let msgNo = 0;
+/** Real time moves a little between steps, so message times are strictly increasing. */
+const pause = () => new Promise((resolve) => setTimeout(resolve, 5));
 const customerSays = async (body: string) => {
+  await pause();
   msgNo += 1;
   await db.insert(messages).values({
     clientId,
@@ -184,7 +187,18 @@ const customerSays = async (body: string) => {
     direction: "inbound",
     body,
     waMessageId: `wamid.tools.${run}.${msgNo}`,
-    createdAt: new Date(Date.now() + msgNo * 1000),
+    createdAt: new Date(),
+  });
+};
+/** The bot's reply that shows the customer the order summary. */
+const botShowsSummary = async () => {
+  await pause();
+  await db.insert(messages).values({
+    clientId,
+    conversationId,
+    direction: "outbound",
+    body: "Total Rs 2,460. Confirm?",
+    createdAt: new Date(),
   });
 };
 
@@ -196,8 +210,10 @@ test("confirm_order is refused until the summary was requested", async () => {
 });
 
 test("request_confirmation then a non-yes message does not place the order", async () => {
+  await pause();
   const req = await call("request_confirmation", {});
   assert.equal(req.order.state, "awaiting_confirmation");
+  await botShowsSummary();
   await customerSays("kitna time lagega?");
   const res = await call("confirm_order", {});
   assert.equal(res.ok, false);

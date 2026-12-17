@@ -161,3 +161,18 @@ test("opening status never leaks into the cached static block", () => {
   const withStatus = buildPrompt({ ...base, openStatus: { open: true, closesAt: "23:30" } });
   assert.equal(withStatus.staticBlock, buildPrompt(base).staticBlock);
 });
+
+test("a voice-note turn tells the model to read the order back and not trust a spoken yes", () => {
+  const voice = buildPrompt({ ...base, voiceTurn: true }).dynamicBlock;
+  assert.match(voice, /latest message is a voice note/);
+  assert.match(voice, /read back in text exactly what you understood/);
+  assert.match(voice, /A spoken yes does not confirm an order/);
+  assert.doesNotMatch(buildPrompt(base).dynamicBlock, /voice note, transcribed/);
+});
+
+test("the voice-note instruction never changes the cached static block", () => {
+  assert.equal(
+    buildPrompt({ ...base, voiceTurn: true }).staticBlock,
+    buildPrompt(base).staticBlock,
+  );
+});

@@ -177,6 +177,7 @@ export async function runAndCommitTurn(deps: TurnDeps, turn: ReadyTurn): Promise
     now,
     openStatus: hours.openStatus ?? undefined,
     afterHoursMode: hours.afterHoursMode,
+    voiceTurn: turn.snapshot.history.at(-1)?.viaVoice === true,
   });
 
   const flags = { handedOff: false };
