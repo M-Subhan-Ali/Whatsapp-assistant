@@ -6,9 +6,10 @@ import {
   queueOutboundMessage,
   withTenant,
 } from "@app/db";
-import type { Db, InboundJob, OutboundJob } from "@app/db";
+import type { Db, InboundJob, OutboundJob, PendingMessage } from "@app/db";
 import { LoggingAlertNotifier, type AlertNotifier } from "./alerts.ts";
 import { handleAiFailure } from "./ai/failure.ts";
+import { needsTranscript, transcribePending, type VoiceDeps } from "./ai/transcribe.ts";
 import {
   prepareAiTurn,
   runAndCommitTurn,
@@ -26,6 +27,8 @@ export type HandlerDeps = {
   ai?: AiDeps;
   /** Tells the owner about outages. Defaults to the log and Sentry. */
   notifier?: AlertNotifier;
+  /** Turns voice notes into text. Without it, voice notes get a "please type" reply. */
+  voice?: VoiceDeps;
   now?: () => Date;
 };
 
@@ -41,7 +44,12 @@ export type HandlerDeps = {
  *
  * A retry never answers twice, and the customer is never left without a reply or a notice.
  */
-export async function handleInbound(deps: HandlerDeps, job: InboundJob): Promise<void> {
+export async function handleInbound(
+  deps: HandlerDeps,
+  job: InboundJob,
+  /** Set on the second pass, once voice notes have been turned into text. */
+  opts: { afterTranscription?: boolean } = {},
+): Promise<void> {
   const { db, log } = deps;
   const turnDeps = deps.ai
     ? ({
@@ -62,9 +70,19 @@ export async function handleInbound(deps: HandlerDeps, job: InboundJob): Promise
   const first = await withTenant(
     db,
     job.clientId,
-    async (tx): Promise<{ outcome: string } | { prepared: PreparedTurn }> => {
+    async (
+      tx,
+    ): Promise<
+      { outcome: string } | { transcribe: PendingMessage[] } | { prepared: PreparedTurn }
+    > => {
       const claim = await claimPendingInbound(tx, ctx.conversationId, job.messageId);
       if (claim.action === "skip") return { outcome: claim.reason };
+
+      // Voice notes are transcribed first, outside this transaction (it is a slow network call),
+      // and then the whole job runs again as if the customer had typed.
+      if (deps.voice && !opts.afterTranscription && claim.pending.some(needsTranscript)) {
+        return { transcribe: claim.pending };
+      }
 
       const combined = customerWords(claim.pending).join("\n");
 
@@ -106,6 +124,16 @@ export async function handleInbound(deps: HandlerDeps, job: InboundJob): Promise
       };
     },
   );
+
+  if ("transcribe" in first) {
+    const result = await transcribePending(
+      { db, log, enqueueOutbound: deps.enqueueOutbound, voice: deps.voice! },
+      { clientId: job.clientId, conversationId: ctx.conversationId, pending: first.transcribe },
+    );
+    if (result.kind === "ready") return handleInbound(deps, job, { afterTranscription: true });
+    log.info({ conversationId: ctx.conversationId, outcome: result.outcome }, "inbound handled");
+    return;
+  }
 
   let outcome: string;
   if ("outcome" in first) {

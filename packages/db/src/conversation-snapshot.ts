@@ -1,4 +1,4 @@
-import { and, desc, eq, isNotNull, ne } from "drizzle-orm";
+import { and, desc, eq, isNotNull, ne, sql } from "drizzle-orm";
 import type { Tx } from "./tenant.ts";
 import { clients, conversations, messages } from "./schema.ts";
 import type { ConversationState } from "./conversation-state.ts";
@@ -6,6 +6,8 @@ import type { ConversationState } from "./conversation-state.ts";
 export type SnapshotMessage = {
   direction: "inbound" | "outbound";
   body: string;
+  /** True when the customer said this in a voice note, so the words are a transcript. */
+  viaVoice: boolean;
   createdAt: Date;
 };
 
@@ -28,17 +30,20 @@ export async function getConversationSnapshot(
     .where(eq(conversations.id, conversationId));
   if (!conversation) throw new Error(`conversation not found: ${conversationId}`);
 
+  // What was said: the typed text, or for a voice note what it was transcribed as.
+  const said = sql<string | null>`coalesce(nullif(${messages.body}, ''), ${messages.transcript})`;
   const recent = await tx
     .select({
       direction: messages.direction,
-      body: messages.body,
+      said,
+      typed: messages.body,
       createdAt: messages.createdAt,
     })
     .from(messages)
     .where(
       and(
         eq(messages.conversationId, conversationId),
-        isNotNull(messages.body),
+        isNotNull(said),
         ne(messages.type, "notice"),
       ),
     )
@@ -50,7 +55,8 @@ export async function getConversationSnapshot(
     orderDraft: conversation.orderDraft,
     history: recent.reverse().map((m) => ({
       direction: m.direction,
-      body: m.body!,
+      body: m.said!,
+      viaVoice: !m.typed && m.direction === "inbound",
       createdAt: m.createdAt,
     })),
   };

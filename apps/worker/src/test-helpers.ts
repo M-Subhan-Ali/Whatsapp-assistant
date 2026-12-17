@@ -40,6 +40,7 @@ export function setupTestDb(label: string) {
       text: string,
       from = "923007776666",
       type = "text",
+      raw: Record<string, unknown> = {},
     ): Promise<InboundJob> {
       const saved = await withTenant(db, tenant.clientId, (tx) =>
         storeInboundMessage(tx, tenant, {
@@ -48,7 +49,7 @@ export function setupTestDb(label: string) {
           type,
           text,
           sentAt: new Date(),
-          raw: {},
+          raw,
         }),
       );
       return { clientId: tenant.clientId, ...saved! };

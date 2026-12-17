@@ -17,6 +17,12 @@ const workerEnvSchema = baseEnvSchema
     // US dollars per million tokens, for the daily cost ceiling. Both or neither.
     AI_INPUT_USD_PER_MTOK: z.string().optional(),
     AI_OUTPUT_USD_PER_MTOK: z.string().optional(),
+    // Speech-to-text for voice notes, through any OpenAI-style transcription service.
+    // All three or none. Leave empty and voice notes get a "please type" reply.
+    STT_BASE_URL: z.string().optional(), // e.g. https://api.openai.com/v1
+    STT_API_KEY: z.string().optional(),
+    STT_MODEL: z.string().optional(), // e.g. whisper-1
+    STT_PROVIDER: z.string().optional(), // a name for logs and cost reports
   })
   .refine((e) => e.WHATSAPP_MODE !== "cloud" || !!e.WHATSAPP_ACCESS_TOKEN || !!e.ENCRYPTION_KEY, {
     message: "cloud mode needs ENCRYPTION_KEY (stored tokens) or WHATSAPP_ACCESS_TOKEN",
@@ -54,4 +60,21 @@ export function resolveAiConfig(env: WorkerEnv): AiConfig | null {
     pricing = { inputUsdPerMTok, outputUsdPerMTok };
   }
   return { model, fallbackModel: env.AI_FALLBACK_MODEL?.trim() || undefined, pricing };
+}
+
+export type SpeechConfig = { baseUrl: string; apiKey: string; model: string; provider: string };
+
+/** The speech-to-text settings, or null when none are set. Throws if only some are. */
+export function resolveSpeechConfig(env: WorkerEnv): SpeechConfig | null {
+  const baseUrl = env.STT_BASE_URL?.trim();
+  const apiKey = env.STT_API_KEY?.trim();
+  const model = env.STT_MODEL?.trim();
+  if (!baseUrl && !apiKey && !model) return null;
+  if (!baseUrl || !apiKey || !model) {
+    throw new Error("Set STT_BASE_URL, STT_API_KEY and STT_MODEL together, or none of them");
+  }
+  if (!baseUrl.startsWith("https://")) {
+    throw new Error("STT_BASE_URL must start with https:// so the key is never sent in the clear");
+  }
+  return { baseUrl, apiKey, model, provider: env.STT_PROVIDER?.trim() || "speech-to-text" };
 }
