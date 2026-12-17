@@ -110,17 +110,15 @@ before(async () => {
       createdAt: ago(10),
     })
     .returning({ id: orders.id });
-  await db
-    .insert(orderItems)
-    .values([
-      {
-        clientId: busy,
-        orderId: order!.id,
-        name: "Chicken Biryani",
-        quantity: 2,
-        unitPriceMinor: 45000,
-      },
-    ]);
+  await db.insert(orderItems).values([
+    {
+      clientId: busy,
+      orderId: order!.id,
+      name: "Chicken Biryani",
+      quantity: 2,
+      unitPriceMinor: 45000,
+    },
+  ]);
 
   const convEvil = (
     await db
@@ -155,15 +153,13 @@ before(async () => {
 
   // ---- another business, whose people must never show up above
   const secret = await person(other, "Secret Customer", 9);
-  await db
-    .insert(orders)
-    .values({
-      clientId: other,
-      customerId: secret,
-      status: "new",
-      totalMinor: 123456,
-      createdAt: ago(5),
-    });
+  await db.insert(orders).values({
+    clientId: other,
+    customerId: secret,
+    status: "new",
+    totalMinor: 123456,
+    createdAt: ago(5),
+  });
 });
 
 after(async () => {
