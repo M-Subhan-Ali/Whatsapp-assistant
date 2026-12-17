@@ -18,3 +18,5 @@ export * from "./media.ts";
 export * from "./ogg-opus-fixture.ts";
 export * from "./speech-to-text.ts";
 export * from "./voice-notices.ts";
+export * from "./passwords.ts";
+export * from "./roles.ts";

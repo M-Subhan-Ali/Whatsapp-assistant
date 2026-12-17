@@ -1,0 +1,129 @@
+import { can, type Action, type Role } from "@app/core";
+import { html, raw } from "hono/html";
+
+/**
+ * The dashboard's pages. Everything is plain HTML built with Hono's `html` helper, which escapes
+ * every inserted value, so a customer's name or message can never inject markup into a page.
+ * (`raw` is used only for fixed, trusted text such as the stylesheet.)
+ */
+
+const STYLES = raw(`
+  :root { --ink:#1b1f23; --muted:#5b6670; --line:#e3e7eb; --bg:#f6f8fa; --card:#fff; --brand:#0b6b4d; --bad:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--card); border-bottom:1px solid var(--line); padding:.75rem 1rem; display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:center; justify-content:space-between; }
+  header strong { color:var(--brand); }
+  nav { display:flex; flex-wrap:wrap; gap:.25rem 1rem; }
+  nav a { color:var(--ink); text-decoration:none; padding:.25rem 0; border-bottom:2px solid transparent; }
+  nav a[aria-current="page"] { border-color:var(--brand); font-weight:600; }
+  main { max-width:56rem; margin:0 auto; padding:1rem; }
+  h1 { font-size:1.4rem; margin:.5rem 0 1rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:.75rem; padding:1rem; margin-bottom:1rem; }
+  label { display:block; font-weight:600; margin:.75rem 0 .25rem; }
+  input[type=email], input[type=password], input[type=text] { width:100%; padding:.65rem .75rem; font:inherit; border:1px solid #b9c2cb; border-radius:.5rem; }
+  button { font:inherit; padding:.65rem 1rem; border:0; border-radius:.5rem; background:var(--brand); color:#fff; cursor:pointer; }
+  button.link { background:none; color:var(--muted); padding:.25rem .5rem; text-decoration:underline; }
+  .error { color:var(--bad); background:#fef3f2; border:1px solid #fecdca; padding:.6rem .75rem; border-radius:.5rem; margin:.75rem 0; }
+  .muted { color:var(--muted); }
+  .login { max-width:24rem; margin:3rem auto; }
+  form.inline { display:inline; }
+`);
+
+export type NavItem = { href: string; label: string; needs: Action };
+
+/** The dashboard's sections. A section is added here as its screen is built. */
+export const NAV: NavItem[] = [{ href: "/owner", label: "Today", needs: "view_today" }];
+
+type Page = { title: string; role: Role; email: string; current: string; body: unknown };
+
+export function layout(page: Page) {
+  const links = NAV.filter((n) => can(page.role, n.needs));
+  return html`<!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="robots" content="noindex" />
+        <title>${page.title}</title>
+        <style>
+          ${STYLES}
+        </style>
+      </head>
+      <body>
+        <header>
+          <strong>Assistant</strong>
+          <nav aria-label="Sections">
+            ${links.map(
+              (n) =>
+                html`<a
+                  href="${n.href}"
+                  ${n.href === page.current ? raw('aria-current="page"') : ""}
+                  >${n.label}</a
+                >`,
+            )}
+          </nav>
+          <span class="muted">
+            ${page.email} (${page.role})
+            <form class="inline" method="post" action="/owner/logout">
+              <button class="link" type="submit">Log out</button>
+            </form>
+          </span>
+        </header>
+        <main>${page.body}</main>
+      </body>
+    </html>`;
+}
+
+export function loginPage(opts: { error?: string; email?: string }) {
+  return html`<!doctype html>
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="robots" content="noindex" />
+        <title>Log in</title>
+        <style>
+          ${STYLES}
+        </style>
+      </head>
+      <body>
+        <main class="login">
+          <div class="card">
+            <h1>Log in</h1>
+            ${opts.error ? html`<p class="error" role="alert">${opts.error}</p>` : ""}
+            <form method="post" action="/owner/login">
+              <label for="email">Email</label>
+              <input
+                id="email"
+                name="email"
+                type="email"
+                autocomplete="username"
+                maxlength="254"
+                required
+                value="${opts.email ?? ""}"
+              />
+              <label for="password">Password</label>
+              <input
+                id="password"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                maxlength="128"
+                required
+              />
+              <p><button type="submit">Log in</button></p>
+            </form>
+          </div>
+        </main>
+      </body>
+    </html>`;
+}
+
+/** Placeholder for the Today screen, replaced when that screen is built. */
+export function homeBody(staff: { email: string; role: Role }) {
+  return html`<h1>Welcome</h1>
+    <div class="card">
+      <p>You are signed in as <strong>${staff.email}</strong> (${staff.role}).</p>
+      <p class="muted">The Today, Orders and Chats screens appear here as they are built.</p>
+    </div>`;
+}

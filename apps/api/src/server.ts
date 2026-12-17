@@ -13,6 +13,8 @@ const { db } = createDb(env.DATABASE_URL);
 const queue = await createQueue(env.DATABASE_URL);
 const enqueue = queueEnqueue(queue);
 const app = createApp({
+  // The owner dashboard. The login cookie is HTTPS-only in production.
+  owner: { db, secureCookies: env.NODE_ENV === "production" },
   log,
   ingest: (tenant, messages) => ingestInbound(db, enqueue, tenant, messages),
   ingestStatuses: async (tenant, updates) => {

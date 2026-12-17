@@ -9,6 +9,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
 
@@ -110,14 +111,42 @@ export const phoneNumbers = pgTable("phone_numbers", {
   createdAt: createdAt(),
 });
 
-export const staffUsers = pgTable("staff_users", {
-  id: id(),
-  clientId: clientId(),
-  authUserId: uuid("auth_user_id").notNull().unique(), // Supabase Auth user
-  email: text("email").notNull(),
-  role: staffRole("role").notNull().default("staff"),
-  createdAt: createdAt(),
-});
+export const staffUsers = pgTable(
+  "staff_users",
+  {
+    id: id(),
+    clientId: clientId(),
+    // A stable id for the login. Our own login fills it with a random id; Supabase Auth would
+    // put its user id here instead.
+    authUserId: uuid("auth_user_id").notNull().unique(),
+    email: text("email").notNull(),
+    role: staffRole("role").notNull().default("staff"),
+    // Salted scrypt hash. Null means this person cannot log in with a password.
+    passwordHash: text("password_hash"),
+    // Wrong passwords in a row. At the limit the account is locked for a while.
+    failedLogins: integer("failed_logins").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  // The email is the login name, so it is unique across all businesses, ignoring case.
+  (t) => [uniqueIndex("staff_users_email_uq").on(sql`lower(${t.email})`)],
+);
+
+// A logged-in browser. Only a hash of the cookie's token is stored.
+export const staffSessions = pgTable(
+  "staff_sessions",
+  {
+    id: id(),
+    clientId: clientId(),
+    staffUserId: uuid("staff_user_id")
+      .notNull()
+      .references(() => staffUsers.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("staff_sessions_staff_idx").on(t.staffUserId)],
+);
 
 export const knowledgeItems = pgTable(
   "knowledge_items",
