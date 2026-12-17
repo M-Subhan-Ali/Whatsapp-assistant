@@ -48,6 +48,9 @@ const failing = (status: number): WhatsAppClient => ({
   async sendInteractive(): Promise<SendResult> {
     throw new WhatsAppSendError(`fail ${status}`, status);
   },
+  async downloadMedia(): Promise<never> {
+    throw new Error("not used");
+  },
 });
 
 test("sends a queued message and marks it sent", async () => {
@@ -155,6 +158,9 @@ test("uses the decrypted per-number token when one is stored", async () => {
     async sendInteractive(): Promise<SendResult> {
       throw new Error("not used");
     },
+    async downloadMedia(): Promise<never> {
+      throw new Error("not used");
+    },
   };
   const job = await queuedReply();
   const outcome = await sendOutbound({ db: t.db, whatsapp, log, secretBox }, job, {
@@ -199,6 +205,9 @@ test("a number with no stored token uses the client default", async () => {
     async sendInteractive(): Promise<SendResult> {
       throw new Error("not used");
     },
+    async downloadMedia(): Promise<never> {
+      throw new Error("not used");
+    },
   };
   const job = await queuedReply();
   await sendOutbound({ db: t.db, whatsapp, log }, job, { finalAttempt: false });
@@ -231,6 +240,9 @@ const buttonsFail = (status: number) => {
     },
     async sendInteractive(): Promise<SendResult> {
       throw new WhatsAppSendError(`buttons ${status}`, status);
+    },
+    async downloadMedia(): Promise<never> {
+      throw new Error("not used");
     },
   };
   return { client, sent };
