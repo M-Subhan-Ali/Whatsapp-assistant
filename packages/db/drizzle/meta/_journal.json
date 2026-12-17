@@ -50,6 +50,13 @@
       "when": 1797520032320,
       "tag": "0006_past_tigra",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797524902748,
+      "tag": "0007_striped_white_queen",
+      "breakpoints": true
     }
   ]
 }

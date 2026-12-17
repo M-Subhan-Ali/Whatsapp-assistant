@@ -46,6 +46,20 @@ const STYLES = raw(`
   .actions { display:flex; flex-wrap:wrap; gap:.5rem; align-items:flex-start; margin-top:.75rem; }
   details.danger summary { cursor:pointer; color:var(--bad); padding:.4rem 0; }
   button.bad { background:var(--bad); }
+  button.secondary { background:#fff; color:var(--ink); border:1px solid #b9c2cb; }
+  textarea { width:100%; padding:.65rem .75rem; font:inherit; border:1px solid #b9c2cb; border-radius:.5rem; resize:vertical; }
+  a.strong { font-weight:700; color:var(--ink); text-decoration:none; }
+  .preview { color:var(--muted); overflow-wrap:anywhere; }
+  .nowrap { white-space:nowrap; }
+  .flag { border-color:#fecdca; background:#fffbfa; }
+  .thread { display:flex; flex-direction:column; gap:.5rem; }
+  .day { text-align:center; color:var(--muted); font-size:.8rem; margin:.5rem 0 0; }
+  .msg { max-width:85%; padding:.5rem .75rem; border-radius:.75rem; background:#f1f3f5; overflow-wrap:anywhere; }
+  .msg.out { align-self:flex-end; background:#e6f4ee; }
+  .msg.note { background:#fafafa; border:1px dashed var(--line); color:var(--muted); }
+  .msg-meta { font-size:.8rem; }
+  .text { white-space:pre-wrap; }
+  .send-failed { color:var(--bad); font-size:.85rem; margin-top:.25rem; }
   .status-new { background:#fff4e5; color:#8a4b00; }
   .status-preparing { background:#e8f1fe; color:#0b4fa8; }
   .status-ready { background:#e7f7ee; color:#05603a; }
@@ -59,6 +73,7 @@ export type NavItem = { href: string; label: string; needs: Action };
 export const NAV: NavItem[] = [
   { href: "/owner", label: "Today", needs: "view_today" },
   { href: "/owner/orders", label: "Orders", needs: "view_orders" },
+  { href: "/owner/chats", label: "Chats", needs: "view_conversations" },
 ];
 
 type Page = { title: string; role: Role; email: string; current: string; body: unknown };

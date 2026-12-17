@@ -52,6 +52,8 @@ export async function queueOutboundMessage(
      * text but do not count as answering the customer, so their question is still answered later.
      */
     kind?: "notice";
+    /** Who is sending it. Defaults to the assistant; the dashboard passes "owner". */
+    sentBy?: "assistant" | "owner";
   },
 ): Promise<string> {
   const [row] = await tx
@@ -64,6 +66,7 @@ export async function queueOutboundMessage(
       body: msg.body,
       raw: msg.interactive ?? null,
       status: "queued",
+      sentBy: msg.sentBy ?? "assistant",
     })
     .returning({ id: messages.id });
   return row!.id;

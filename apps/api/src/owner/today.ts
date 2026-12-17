@@ -67,7 +67,9 @@ export function todayBody(s: TodaySummary, ctx: Context) {
                 (h) =>
                   html`<li>
                     <div>
-                      <strong>${customerLabel(h.customerName, h.customerWaId)}</strong>
+                      <a class="strong" href="/owner/chats/${h.conversationId}"
+                        >${customerLabel(h.customerName, h.customerWaId)}</a
+                      >
                       <span class="badge">${handoffReasonLabel(h.reason)}</span>
                       <span class="muted"> · ${ago(h.createdAt, now)}</span>
                       ${h.note ? html`<div>${shorten(h.note)}</div>` : ""}
@@ -89,7 +91,9 @@ export function todayBody(s: TodaySummary, ctx: Context) {
                 (w) =>
                   html`<li>
                     <div>
-                      <strong>${customerLabel(w.customerName, w.customerWaId)}</strong>
+                      <a class="strong" href="/owner/chats/${w.conversationId}"
+                        >${customerLabel(w.customerName, w.customerWaId)}</a
+                      >
                       <span class="muted">
                         · waiting ${ago(w.waitingSince, now).replace(" ago", "")}</span
                       >

@@ -1,6 +1,12 @@
 import { serve } from "@hono/node-server";
 import { createLogger, initSentry } from "@app/core";
-import { createDb, createQueue, enqueueStatus, findTenantByWaPhoneNumberId } from "@app/db";
+import {
+  createDb,
+  createQueue,
+  enqueueOutbound,
+  enqueueStatus,
+  findTenantByWaPhoneNumberId,
+} from "@app/db";
 import { ingestInbound, queueEnqueue } from "./ingest.ts";
 import { createApp } from "./app.ts";
 import { loadApiEnv } from "./config.ts";
@@ -14,7 +20,12 @@ const queue = await createQueue(env.DATABASE_URL);
 const enqueue = queueEnqueue(queue);
 const app = createApp({
   // The owner dashboard. The login cookie is HTTPS-only in production.
-  owner: { db, secureCookies: env.NODE_ENV === "production" },
+  owner: {
+    db,
+    secureCookies: env.NODE_ENV === "production",
+    // Replies typed on the dashboard go out through the same send queue as the assistant's.
+    enqueueOutbound: (job) => enqueueOutbound(queue, job),
+  },
   log,
   ingest: (tenant, messages) => ingestInbound(db, enqueue, tenant, messages),
   ingestStatuses: async (tenant, updates) => {

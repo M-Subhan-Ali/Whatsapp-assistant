@@ -1,14 +1,23 @@
+import { isWithinServiceWindow } from "@app/core";
 import {
   changeOrderStatus,
+  countChats,
   countOrders,
+  getChat,
   getClientProfile,
   getTodaySummary,
+  listChats,
   listOrders,
+  resumeConversation,
+  sendOwnerReply,
+  takeOverChat,
   withTenant,
+  type ChatFilter,
   type OrderFilter,
   type OrderStatus,
+  type OutboundJob,
 } from "@app/db";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { login, logout, staffForToken, type AuthDeps } from "./auth.ts";
 import {
@@ -19,6 +28,14 @@ import {
   SESSION_COOKIE,
   type OwnerEnv,
 } from "./middleware.ts";
+import {
+  chatBody,
+  chatsBody,
+  decodeChatCursor,
+  isChatFilter,
+  isChatNotice,
+  type ChatNoticeCode,
+} from "./chats.ts";
 import {
   decodeCursor,
   isFilter,
@@ -33,6 +50,8 @@ import { todayBody } from "./today.ts";
 export type OwnerDeps = AuthDeps & {
   /** Send the login cookie only over HTTPS. True in production. */
   secureCookies: boolean;
+  /** Starts the job that sends a queued message. Without it, owner replies are unavailable. */
+  enqueueOutbound?: (job: OutboundJob) => Promise<unknown>;
 };
 
 // Same message for a wrong password and an unknown email: never say which one was wrong.
@@ -45,6 +64,7 @@ const MAX_PASSWORD = 128;
 /** The owner dashboard, mounted at /owner. */
 export function createOwnerRoutes(deps: OwnerDeps) {
   const app = new Hono<OwnerEnv>();
+  const clockNow = () => (deps.now ?? (() => new Date()))();
   app.use("*", securityHeaders);
   app.use("*", sameOriginOnly);
 
@@ -156,6 +176,115 @@ export function createOwnerRoutes(deps: OwnerDeps) {
       return back(result.ok ? "ok" : result.reason);
     },
   );
+
+  // ---------------------------------------------------------------- chats
+
+  app.get("/chats", requireStaff(deps), requireCan("view_conversations"), async (c) => {
+    const staff = c.get("staff");
+    const requested = c.req.query("filter");
+    const filter: ChatFilter = isChatFilter(requested) ? requested : "waiting";
+    const before = decodeChatCursor(c.req.query("before"));
+
+    const { list, counts } = await withTenant(deps.db, staff.clientId, async (tx) => ({
+      list: await listChats(tx, { filter, before }),
+      counts: await countChats(tx),
+    }));
+    return c.html(
+      layout({
+        title: "Chats",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/chats",
+        body: chatsBody({ list, counts, filter, now: clockNow() }),
+      }),
+    );
+  });
+
+  app.get("/chats/:id", requireStaff(deps), requireCan("view_conversations"), async (c) => {
+    const staff = c.get("staff");
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return c.text("Not found", 404);
+
+    const { chat, client } = await withTenant(deps.db, staff.clientId, async (tx) => ({
+      chat: await getChat(tx, id),
+      client: await getClientProfile(tx, staff.clientId),
+    }));
+    if (!chat) return c.text("Not found", 404);
+
+    const msg = c.req.query("msg");
+    const now = clockNow();
+    return c.html(
+      layout({
+        title: "Chat",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/chats",
+        body: chatBody({
+          chat,
+          now,
+          timeZone: client.timezone,
+          canReply: isWithinServiceWindow(chat.lastInboundAt, now),
+          notice: isChatNotice(msg) ? msg : undefined,
+        }),
+      }),
+    );
+  });
+
+  /** Where to go after an action on a chat, with a fixed message. */
+  const backToChat = (c: Context, id: string, code: ChatNoticeCode, anchor = "") =>
+    c.redirect(`/owner/chats/${id}?msg=${code}${anchor}`, 303);
+
+  app.post("/chats/:id/take-over", requireStaff(deps), requireCan("take_over_chat"), async (c) => {
+    const staff = c.get("staff");
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return c.text("Not found", 404);
+    const result = await withTenant(deps.db, staff.clientId, (tx) =>
+      takeOverChat(tx, id, staff.email),
+    );
+    if (!result.ok) return c.text("Not found", 404);
+    return backToChat(c, id, result.alreadyWithOwner ? "already" : "taken", "#latest");
+  });
+
+  app.post("/chats/:id/return", requireStaff(deps), requireCan("take_over_chat"), async (c) => {
+    const staff = c.get("staff");
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return c.text("Not found", 404);
+    const returned = await withTenant(deps.db, staff.clientId, (tx) => resumeConversation(tx, id));
+    return backToChat(c, id, returned ? "returned" : "not_taken_over");
+  });
+
+  app.post("/chats/:id/reply", requireStaff(deps), requireCan("take_over_chat"), async (c) => {
+    const staff = c.get("staff");
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return c.text("Not found", 404);
+    if (!deps.enqueueOutbound) return backToChat(c, id, "unavailable");
+
+    const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+    const text = typeof form.text === "string" ? form.text : "";
+    const now = clockNow();
+
+    const result = await withTenant(deps.db, staff.clientId, (tx) =>
+      sendOwnerReply(tx, {
+        clientId: staff.clientId,
+        conversationId: id,
+        text,
+        withinWindow: (lastInboundAt) => isWithinServiceWindow(lastInboundAt, now),
+      }),
+    );
+    if (!result.ok) {
+      return result.reason === "not_found"
+        ? c.text("Not found", 404)
+        : backToChat(c, id, result.reason);
+    }
+
+    // Start the send only after the message is safely saved, so the worker can always find it.
+    try {
+      await deps.enqueueOutbound({ clientId: staff.clientId, messageId: result.messageId });
+    } catch {
+      return backToChat(c, id, "unavailable", "#latest");
+    }
+    return backToChat(c, id, "sent", "#latest");
+  });
 
   return app;
 }

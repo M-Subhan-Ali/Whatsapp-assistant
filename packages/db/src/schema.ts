@@ -217,6 +217,9 @@ export const messages = pgTable(
     raw: jsonb("raw"), // original WhatsApp message object (media ids etc.)
     error: text("error"), // why an outbound send failed
     status: messageStatus("status").notNull().default("received"),
+    // Who sent an outbound message: "assistant" (the bot) or "owner" (a person on the dashboard).
+    // Null for messages from customers.
+    sentBy: text("sent_by"),
     pricingCategory: text("pricing_category"),
     pricingType: text("pricing_type"),
     createdAt: createdAt(),

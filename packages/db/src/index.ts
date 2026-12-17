@@ -23,3 +23,4 @@ export * from "./staff.ts";
 export * from "./today.ts";
 export * from "./local-day.ts";
 export * from "./orders-admin.ts";
+export * from "./chats-admin.ts";
