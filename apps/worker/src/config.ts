@@ -23,6 +23,8 @@ const workerEnvSchema = baseEnvSchema
     STT_API_KEY: z.string().optional(),
     STT_MODEL: z.string().optional(), // e.g. whisper-1
     STT_PROVIDER: z.string().optional(), // a name for logs and cost reports
+    // What the service charges per minute of audio, in US dollars, for the daily cost ceiling.
+    STT_USD_PER_MINUTE: z.string().optional(),
   })
   .refine((e) => e.WHATSAPP_MODE !== "cloud" || !!e.WHATSAPP_ACCESS_TOKEN || !!e.ENCRYPTION_KEY, {
     message: "cloud mode needs ENCRYPTION_KEY (stored tokens) or WHATSAPP_ACCESS_TOKEN",
@@ -62,7 +64,14 @@ export function resolveAiConfig(env: WorkerEnv): AiConfig | null {
   return { model, fallbackModel: env.AI_FALLBACK_MODEL?.trim() || undefined, pricing };
 }
 
-export type SpeechConfig = { baseUrl: string; apiKey: string; model: string; provider: string };
+export type SpeechConfig = {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  provider: string;
+  /** Price per minute of audio in US dollars. Unset means the cautious default is used. */
+  usdPerMinute?: number;
+};
 
 /** The speech-to-text settings, or null when none are set. Throws if only some are. */
 export function resolveSpeechConfig(env: WorkerEnv): SpeechConfig | null {
@@ -76,5 +85,16 @@ export function resolveSpeechConfig(env: WorkerEnv): SpeechConfig | null {
   if (!baseUrl.startsWith("https://")) {
     throw new Error("STT_BASE_URL must start with https:// so the key is never sent in the clear");
   }
-  return { baseUrl, apiKey, model, provider: env.STT_PROVIDER?.trim() || "speech-to-text" };
+  const price = env.STT_USD_PER_MINUTE?.trim();
+  const usdPerMinute = price ? Number(price) : undefined;
+  if (usdPerMinute !== undefined && !(usdPerMinute > 0)) {
+    throw new Error("STT_USD_PER_MINUTE must be a positive number");
+  }
+  return {
+    baseUrl,
+    apiKey,
+    model,
+    provider: env.STT_PROVIDER?.trim() || "speech-to-text",
+    usdPerMinute,
+  };
 }

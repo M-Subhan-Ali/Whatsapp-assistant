@@ -85,7 +85,8 @@ export class FakeWhatsAppClient implements WhatsAppClient {
   async downloadMedia(input: DownloadMediaInput): Promise<DownloadedMedia> {
     const found = this.media.get(input.mediaId);
     if (!found) throw new WhatsAppMediaError(`unknown media ${input.mediaId}`, 404);
-    return found;
+    // A fresh copy each time, like a real download: callers may wipe the bytes after use.
+    return { data: new Uint8Array(found.data), mimeType: found.mimeType };
   }
 
   async sendText(input: SendTextInput): Promise<SendResult> {

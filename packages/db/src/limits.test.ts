@@ -12,7 +12,7 @@ import {
 } from "./schema.ts";
 import { withTenant } from "./tenant.ts";
 import { DEFAULT_LIMITS, evaluateTurnLimits } from "./limits.ts";
-import { getSpendTodayMicros, recordLlmUsage } from "./usage.ts";
+import { getSpendTodayMicros, recordLlmUsage, recordSpeechUsage } from "./usage.ts";
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is required (run pnpm db:up and db:migrate)");
@@ -172,4 +172,33 @@ test("a flood is dropped even when the budget is also used up", async () => {
   const id = await newConversation();
   await addMessages(id, "inbound", DEFAULT_LIMITS.messagesPerMinute + 5, 5_000);
   assert.equal((await decide(id, 1)).action, "drop");
+});
+
+test("speech usage is recorded and counts toward the client's daily spend", async () => {
+  const id = await newConversation();
+  const before = await withTenant(db, clientId, (tx) =>
+    getSpendTodayMicros(tx, clientId, KHI, new Date()),
+  );
+
+  await withTenant(db, clientId, (tx) =>
+    recordSpeechUsage(tx, {
+      clientId,
+      conversationId: id,
+      seconds: 7.3,
+      costMicros: 730,
+      provider: "example",
+    }),
+  );
+
+  const [event] = (
+    await db.select().from(usageEvents).where(eq(usageEvents.conversationId, id))
+  ).filter((u) => u.kind === "speech_seconds");
+  assert.equal(event!.quantity, 8); // rounded up to whole seconds
+  assert.equal(event!.costMicros, 730);
+  assert.deepEqual(event!.metadata, { provider: "example", seconds: 7.3 });
+
+  const after = await withTenant(db, clientId, (tx) =>
+    getSpendTodayMicros(tx, clientId, KHI, new Date()),
+  );
+  assert.equal(after - before, 730);
 });

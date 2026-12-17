@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { centsToMicros, costMicros, splitCostMicros } from "./llm-cost.ts";
+import {
+  centsToMicros,
+  costMicros,
+  DEFAULT_SPEECH_USD_PER_MINUTE,
+  speechCostMicros,
+  splitCostMicros,
+} from "./llm-cost.ts";
 
 const pricing = { inputUsdPerMTok: 3, outputUsdPerMTok: 15 };
 
@@ -28,4 +34,20 @@ test("the split adds up to roughly the total", () => {
 
 test("cents convert to micros", () => {
   assert.equal(centsToMicros(500), 5_000_000); // $5.00
+});
+
+test("a minute of speech costs the per-minute price", () => {
+  assert.equal(speechCostMicros(60, 0.006), 6000); // $0.006
+  assert.equal(speechCostMicros(30, 0.006), 3000);
+});
+
+test("speech cost is rounded up, and zero seconds are free", () => {
+  assert.equal(speechCostMicros(1, 0.006), 100);
+  assert.equal(speechCostMicros(7.3, 0.006), 730);
+  assert.equal(speechCostMicros(0.01, 0.006), 1);
+  assert.equal(speechCostMicros(0, 0.006), 0);
+});
+
+test("the default price is used when none is given", () => {
+  assert.equal(speechCostMicros(60), DEFAULT_SPEECH_USD_PER_MINUTE * 1_000_000);
 });

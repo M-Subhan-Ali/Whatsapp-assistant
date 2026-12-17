@@ -39,3 +39,21 @@ export function splitCostMicros(
 
 /** US cents to micros: a client's daily ceiling is stored in cents. */
 export const centsToMicros = (cents: number) => cents * 10_000;
+
+/**
+ * PLACEHOLDER price of speech-to-text, in US dollars per minute of audio. Set a bit high on
+ * purpose so the daily cost ceiling stops early, never late. Replace with the chosen service's
+ * real price (STT_USD_PER_MINUTE).
+ */
+export const DEFAULT_SPEECH_USD_PER_MINUTE = 0.01;
+
+/**
+ * Cost of transcribing a recording, in millionths of a USD, rounded up. $X per minute is
+ * X / 60 dollars per second, i.e. X x 1,000,000 / 60 micros per second.
+ */
+export function speechCostMicros(
+  seconds: number,
+  usdPerMinute: number = DEFAULT_SPEECH_USD_PER_MINUTE,
+): number {
+  return Math.ceil((seconds * usdPerMinute * 1_000_000) / 60);
+}

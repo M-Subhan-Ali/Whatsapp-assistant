@@ -1,5 +1,6 @@
 import {
   handoffNotice,
+  speechCostMicros,
   SpeechToTextError,
   voiceNotice,
   type Logger,
@@ -17,12 +18,14 @@ import {
   listKnowledge,
   queueOutboundMessage,
   recordFailedAttempt,
+  recordSpeechUsage,
   resetFailedAttempts,
   saveTranscript,
   withTenant,
   type Db,
   type OutboundJob,
   type PendingMessage,
+  type Tx,
 } from "@app/db";
 import { customerWords } from "../reply.ts";
 import { fetchVoiceNote } from "./voice.ts";
@@ -36,6 +39,8 @@ export type VoiceDeps = {
   minConfidence?: number;
   /** Above this chance of "no speech" the recording counts as silence. Default 0.6. */
   maxNoSpeech?: number;
+  /** What the speech service charges per minute of audio, for cost tracking. */
+  usdPerMinute?: number;
 };
 
 type Env = {
@@ -75,15 +80,18 @@ export function assessTranscript(
 
 /**
  * Turns the conversation's waiting voice notes into words. The download and the speech service
- * are slow network calls, so no database lock is held while they run. Each note is transcribed
- * once: the words are saved, so a retried job does not pay for it again. The recording itself is
- * only ever held in memory.
+ * are slow network calls, so no database lock is held while they run.
  *
+ *  - Each note is transcribed once: the words are saved together with the speech usage, in one
+ *    transaction, so a retried job neither pays for it again nor records it twice.
+ *  - The recording is never stored. It lives in memory only, and is wiped the moment the speech
+ *    service has answered (or failed), whatever happens next. Only the words are kept.
  *  - Meta or the speech service having trouble throws, so the queue retries the job.
  *  - A recording that cannot be used (wrong format, too long, expired) gets a plain reply
  *    saying what to do instead.
  *  - Unclear speech gets "please say it again". A second unclear one in a row hands the chat to
- *    the owner, the same rule as for typed messages the bot cannot understand.
+ *    the owner, the same rule as for typed messages the bot cannot understand. Unclear audio was
+ *    still processed (and billed), so its usage is recorded too.
  */
 export async function transcribePending(
   env: Env,
@@ -107,24 +115,27 @@ export async function transcribePending(
       businessDefaultLanguage: setup.client.defaultLanguage,
     });
 
+  // These work inside a transaction the caller already holds, so related changes land together.
+  const queueReply = async (tx: Tx, body: string) => {
+    const messageId = await queueOutboundMessage(tx, { clientId, conversationId, body });
+    await env.enqueueOutbound({ clientId, messageId });
+  };
+  const handOff = async (tx: Tx, reason: "other" | "failed_attempts", note: string) => {
+    await handOffConversation(tx, conversationId, reason, note);
+    await queueReply(tx, handoffNotice(lastTypedText ?? "", setup.client.defaultLanguage));
+  };
+
   /** Sends a plain reply (which counts as the answer to the voice note). */
   const reply = (body: string, outcome: string) =>
     withTenant(db, clientId, async (tx) => {
-      const messageId = await queueOutboundMessage(tx, { clientId, conversationId, body });
-      await env.enqueueOutbound({ clientId, messageId });
+      await queueReply(tx, body);
       return { kind: "replied", outcome } as const;
     });
 
   /** Something we cannot fix: the owner takes over, and the customer is told. */
   const handToOwner = (reason: "other" | "failed_attempts", note: string, outcome: string) =>
     withTenant(db, clientId, async (tx) => {
-      await handOffConversation(tx, conversationId, reason, note);
-      const messageId = await queueOutboundMessage(tx, {
-        clientId,
-        conversationId,
-        body: handoffNotice(lastTypedText ?? "", setup.client.defaultLanguage),
-      });
-      await env.enqueueOutbound({ clientId, messageId });
+      await handOff(tx, reason, note);
       return { kind: "replied", outcome } as const;
     });
 
@@ -174,28 +185,40 @@ export async function transcribePending(
         log.error({ err, conversationId }, "speech service rejected the recording");
         return handToOwner("other", "Speech-to-text failed for a voice note", "voice:stt_failed");
       }
-      throw err; // outage, rate limit or timeout: the queue retries
+      throw err; // outage, rate limit or timeout: the queue retries (and downloads it afresh)
+    } finally {
+      // Delete the audio: overwrite it so no copy of the customer's voice lingers in memory.
+      note.note.data.fill(0);
     }
+
+    const usage = {
+      clientId,
+      conversationId,
+      seconds: note.note.durationSeconds,
+      costMicros: speechCostMicros(note.note.durationSeconds, voice.usdPerMinute),
+      provider: transcript.provider,
+    };
 
     const verdict = assessTranscript(transcript, voice);
     if (!verdict.clear) {
       log.info({ conversationId, why: verdict.why }, "voice note unclear");
-      const unclear = await withTenant(db, clientId, async (tx) => {
+      // One transaction: the billing record, the strike, and the reply or handoff.
+      return withTenant(db, clientId, async (tx) => {
+        await recordSpeechUsage(tx, usage);
         const attempts = await recordFailedAttempt(tx, conversationId);
-        return attempts >= FAILED_ATTEMPTS_LIMIT;
+        if (attempts >= FAILED_ATTEMPTS_LIMIT) {
+          await handOff(tx, "failed_attempts", "Voice notes were unclear twice in a row");
+          return { kind: "replied", outcome: "voice:unclear_handoff" } as const;
+        }
+        await queueReply(tx, notice("unclear"));
+        return { kind: "replied", outcome: "voice:unclear" } as const;
       });
-      return unclear
-        ? handToOwner(
-            "failed_attempts",
-            "Voice notes were unclear twice in a row",
-            "voice:unclear_handoff",
-          )
-        : reply(notice("unclear"), "voice:unclear");
     }
 
     await withTenant(db, clientId, async (tx) => {
       await saveTranscript(tx, message.id, transcript.text);
       await resetFailedAttempts(tx, conversationId);
+      await recordSpeechUsage(tx, usage);
     });
   }
   return { kind: "ready" };

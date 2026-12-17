@@ -63,7 +63,13 @@ test("speech settings are read when all three are set", () => {
       STT_MODEL: "whisper-x",
       STT_PROVIDER: "example",
     }),
-    { baseUrl: "https://api.example.com/v1", apiKey: "k", model: "whisper-x", provider: "example" },
+    {
+      baseUrl: "https://api.example.com/v1",
+      apiKey: "k",
+      model: "whisper-x",
+      provider: "example",
+      usdPerMinute: undefined,
+    },
   );
   assert.equal(
     stt({ STT_BASE_URL: "https://a/v1", STT_API_KEY: "k", STT_MODEL: "m" })!.provider,
@@ -78,4 +84,14 @@ test("partial or unsafe speech settings are errors", () => {
     () => stt({ STT_BASE_URL: "http://a/v1", STT_API_KEY: "k", STT_MODEL: "m" }),
     /https/,
   );
+});
+
+test("the speech price per minute is optional, and must be a positive number", () => {
+  const base = { STT_BASE_URL: "https://a/v1", STT_API_KEY: "k", STT_MODEL: "m" };
+  assert.equal(stt(base)!.usdPerMinute, undefined);
+  assert.equal(stt({ ...base, STT_USD_PER_MINUTE: "0.006" })!.usdPerMinute, 0.006);
+  assert.equal(stt({ ...base, STT_USD_PER_MINUTE: "" })!.usdPerMinute, undefined);
+  assert.throws(() => stt({ ...base, STT_USD_PER_MINUTE: "free" }), /positive/);
+  assert.throws(() => stt({ ...base, STT_USD_PER_MINUTE: "0" }), /positive/);
+  assert.throws(() => stt({ ...base, STT_USD_PER_MINUTE: "-1" }), /positive/);
 });
