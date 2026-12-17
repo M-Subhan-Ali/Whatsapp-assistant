@@ -79,6 +79,7 @@ export function todayBody(s: TodaySummary, ctx: Context) {
             </ul>`
       }
       ${more(s.openHandoffs.length, s.openHandoffCount)}
+      <p class="small"><a href="/owner/handoffs">Open the Handoffs screen →</a></p>
     </section>
 
     <section class="card">

@@ -2,17 +2,21 @@ import { isWithinServiceWindow } from "@app/core";
 import {
   changeOrderStatus,
   countChats,
+  countHandoffs,
   countOrders,
   getChat,
   getClientProfile,
   getTodaySummary,
   listChats,
+  listHandoffs,
   listOrders,
+  resolveHandoff,
   resumeConversation,
   sendOwnerReply,
   takeOverChat,
   withTenant,
   type ChatFilter,
+  type HandoffStatus,
   type OrderFilter,
   type OrderStatus,
   type OutboundJob,
@@ -44,6 +48,13 @@ import {
   ordersBody,
   type NoticeCode,
 } from "./orders.ts";
+import {
+  decodeHandoffCursor,
+  handoffsBody,
+  isHandoffNotice,
+  isHandoffStatus,
+  type HandoffNoticeCode,
+} from "./handoffs.ts";
 import { layout, loginPage } from "./pages.ts";
 import { todayBody } from "./today.ts";
 
@@ -285,6 +296,57 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     }
     return backToChat(c, id, "sent", "#latest");
   });
+
+  // ---------------------------------------------------------------- handoffs
+
+  app.get("/handoffs", requireStaff(deps), requireCan("resolve_handoff"), async (c) => {
+    const staff = c.get("staff");
+    const requested = c.req.query("status");
+    const status: HandoffStatus = isHandoffStatus(requested) ? requested : "open";
+    const before = decodeHandoffCursor(c.req.query("before"));
+    const msg = c.req.query("msg");
+
+    const { list, counts } = await withTenant(deps.db, staff.clientId, async (tx) => ({
+      list: await listHandoffs(tx, { status, before }),
+      counts: await countHandoffs(tx),
+    }));
+    return c.html(
+      layout({
+        title: "Handoffs",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/handoffs",
+        body: handoffsBody({
+          list,
+          counts,
+          status,
+          now: clockNow(),
+          notice: isHandoffNotice(msg) ? msg : undefined,
+        }),
+      }),
+    );
+  });
+
+  app.post(
+    "/handoffs/:id/resolve",
+    requireStaff(deps),
+    requireCan("resolve_handoff"),
+    async (c) => {
+      const staff = c.get("staff");
+      const id = c.req.param("id");
+      const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+      const back = (code: HandoffNoticeCode) =>
+        c.redirect(`/owner/handoffs?status=open&msg=${code}`, 303);
+      if (!UUID.test(id) || (form.how !== "return" && form.how !== "keep"))
+        return back("not_found");
+
+      const result = await withTenant(deps.db, staff.clientId, (tx) =>
+        resolveHandoff(tx, id, { returnToAssistant: form.how === "return" }),
+      );
+      if (!result.ok) return back(result.reason);
+      return back(form.how === "return" ? "returned" : "kept");
+    },
+  );
 
   return app;
 }

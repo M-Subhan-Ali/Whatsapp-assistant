@@ -64,6 +64,7 @@ const STYLES = raw(`
   .status-preparing { background:#e8f1fe; color:#0b4fa8; }
   .status-ready { background:#e7f7ee; color:#05603a; }
   .status-cancelled { background:#fef3f2; color:var(--bad); }
+  a.button-link { display:inline-block; padding:.65rem 1rem; border-radius:.5rem; background:#fff; color:var(--ink); border:1px solid #b9c2cb; text-decoration:none; }
   .badge { display:inline-block; font-size:.78rem; padding:.05rem .5rem; border-radius:999px; background:#eef4f1; color:var(--brand); margin:0 .25rem; }
 `);
 
@@ -74,6 +75,7 @@ export const NAV: NavItem[] = [
   { href: "/owner", label: "Today", needs: "view_today" },
   { href: "/owner/orders", label: "Orders", needs: "view_orders" },
   { href: "/owner/chats", label: "Chats", needs: "view_conversations" },
+  { href: "/owner/handoffs", label: "Handoffs", needs: "resolve_handoff" },
 ];
 
 type Page = { title: string; role: Role; email: string; current: string; body: unknown };
