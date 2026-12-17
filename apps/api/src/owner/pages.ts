@@ -37,13 +37,29 @@ const STYLES = raw(`
   ul.rows li { display:flex; justify-content:space-between; gap:1rem; padding:.6rem 0; border-top:1px solid var(--line); }
   ul.rows li:first-child { border-top:0; }
   .amount { font-weight:700; white-space:nowrap; }
+  .tabs { display:flex; flex-wrap:wrap; gap:.25rem 1rem; margin-bottom:1rem; }
+  .tabs a { color:var(--ink); text-decoration:none; padding:.25rem 0; border-bottom:2px solid transparent; }
+  .tabs a[aria-current="page"] { border-color:var(--brand); font-weight:600; }
+  .notice { color:#05603a; background:#ecfdf3; border:1px solid #abefc6; padding:.6rem .75rem; border-radius:.5rem; margin:.75rem 0; }
+  .order-head { display:flex; justify-content:space-between; gap:1rem; }
+  ul.lines { margin:.5rem 0; padding-left:1.25rem; }
+  .actions { display:flex; flex-wrap:wrap; gap:.5rem; align-items:flex-start; margin-top:.75rem; }
+  details.danger summary { cursor:pointer; color:var(--bad); padding:.4rem 0; }
+  button.bad { background:var(--bad); }
+  .status-new { background:#fff4e5; color:#8a4b00; }
+  .status-preparing { background:#e8f1fe; color:#0b4fa8; }
+  .status-ready { background:#e7f7ee; color:#05603a; }
+  .status-cancelled { background:#fef3f2; color:var(--bad); }
   .badge { display:inline-block; font-size:.78rem; padding:.05rem .5rem; border-radius:999px; background:#eef4f1; color:var(--brand); margin:0 .25rem; }
 `);
 
 export type NavItem = { href: string; label: string; needs: Action };
 
 /** The dashboard's sections. A section is added here as its screen is built. */
-export const NAV: NavItem[] = [{ href: "/owner", label: "Today", needs: "view_today" }];
+export const NAV: NavItem[] = [
+  { href: "/owner", label: "Today", needs: "view_today" },
+  { href: "/owner/orders", label: "Orders", needs: "view_orders" },
+];
 
 type Page = { title: string; role: Role; email: string; current: string; body: unknown };
 
