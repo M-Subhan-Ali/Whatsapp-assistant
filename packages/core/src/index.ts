@@ -20,3 +20,4 @@ export * from "./speech-to-text.ts";
 export * from "./voice-notices.ts";
 export * from "./passwords.ts";
 export * from "./roles.ts";
+export * from "./knowledge-input.ts";

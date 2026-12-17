@@ -14,6 +14,7 @@ export type Action =
   | "take_over_chat"
   | "resolve_handoff"
   | "view_results"
+  | "toggle_availability"
   | "edit_menu"
   | "edit_settings"
   | "manage_staff";
@@ -26,6 +27,9 @@ const STAFF_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   "take_over_chat",
   "resolve_handoff",
   "view_results",
+  // "Sold out" and "back in stock" are daily work during a shift. Changing what is on the
+  // menu, or its prices, is not.
+  "toggle_availability",
 ]);
 
 /** The actions only an owner may do. */
