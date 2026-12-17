@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ago, clock, customerLabel, handoffReasonLabel, shorten } from "./format.ts";
+import { ago, clock, customerLabel, duration, handoffReasonLabel, shorten } from "./format.ts";
 
 const now = new Date("2026-12-09T10:00:00Z");
 const minutesAgo = (m: number) => new Date(now.getTime() - m * 60_000);
@@ -41,4 +41,15 @@ test("long text is cut, short text is not, and whitespace is tidied", () => {
   const long = shorten("x".repeat(500), 50);
   assert.equal(long.length, 50);
   assert.ok(long.endsWith("…"));
+});
+
+test("a length of time in plain words", () => {
+  assert.equal(duration(0), "under a minute");
+  assert.equal(duration(59_000), "under a minute");
+  assert.equal(duration(-5000), "under a minute");
+  assert.equal(duration(60_000), "1 min");
+  assert.equal(duration(12 * 60_000), "12 min");
+  assert.equal(duration(60 * 60_000), "1 h");
+  assert.equal(duration(25 * 60 * 60_000), "1 day");
+  assert.equal(duration(3 * 24 * 60 * 60_000), "3 days");
 });
