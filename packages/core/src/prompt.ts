@@ -51,6 +51,8 @@ export type PromptInput = {
   openStatus?: OpenStatus;
   /** What to do when closed. Default: answer questions only. */
   afterHoursMode?: AfterHoursMode;
+  /** True when the customer's latest message was a voice note (so its words are a transcript). */
+  voiceTurn?: boolean;
 };
 
 export type BuiltPrompt = {
@@ -136,6 +138,17 @@ export function buildStaticBlock(
   return blocks.filter(Boolean).join("\n\n");
 }
 
+/**
+ * Added when the latest message is a voice note. Speech-to-text can mishear names and numbers,
+ * so an order from a voice note is read back in text and only placed on a typed or tapped yes.
+ * (The code enforces this too: confirm_order refuses a spoken yes.)
+ */
+const VOICE_TURN_GUIDE =
+  "The customer's latest message is a voice note, transcribed and possibly wrong. " +
+  "If it is an order or a change to one, read back in text exactly what you understood " +
+  "(items and quantities), then call request_confirmation so they can tap Confirm. " +
+  "A spoken yes does not confirm an order: ask them to tap Confirm or type YES.";
+
 export function buildDynamicBlock(input: {
   client: PromptClient;
   state: PromptConversationState;
@@ -143,6 +156,7 @@ export function buildDynamicBlock(input: {
   now: Date;
   openStatus?: OpenStatus;
   afterHoursMode?: AfterHoursMode;
+  voiceTurn?: boolean;
 }): string {
   const { client, state, orderDraft, now } = input;
   const local = new Intl.DateTimeFormat("en-GB", {
@@ -168,6 +182,7 @@ export function buildDynamicBlock(input: {
       : []),
     `Conversation state: ${state}`,
     STATE_GUIDE[state],
+    ...(input.voiceTurn ? [VOICE_TURN_GUIDE] : []),
     "Order draft:",
     draft,
   ].join("\n");

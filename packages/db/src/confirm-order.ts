@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Tx } from "./tenant.ts";
 import { conversations, knowledgeItems, messages, orderItems, orders } from "./schema.ts";
 import { nextState, type ConversationState } from "./conversation-state.ts";
@@ -39,9 +39,17 @@ export async function requestConfirmation(tx: Tx, conversationId: string): Promi
   const draft = readDraft(row.orderDraft);
   const state = nextState(row.state, "request_confirmation", { hasItems: draft.items.length > 0 });
   if (state !== row.state) {
+    // Stamped with the database clock, the same one that stamps messages, so "after the
+    // summary" is a fair comparison even when the app server and database clocks differ.
+    const [clock] = await tx.execute<{ at: string | Date }>(sql`select now() as at`);
+    const at = clock!.at;
     await tx
       .update(conversations)
-      .set({ state, updatedAt: new Date() })
+      .set({
+        state,
+        orderDraft: { items: draft.items, awaitingSince: new Date(at).toISOString() },
+        updatedAt: new Date(),
+      })
       .where(eq(conversations.id, conversationId));
   }
   return summarizeDraft(state, draft);
@@ -52,10 +60,13 @@ export type ConfirmResult =
   | { status: "menu_changed"; summary: OrderSummary };
 
 /**
- * Turns the draft into a real order. Three independent checks must all pass:
- *   1. the conversation is awaiting confirmation (the summary was shown and not edited since),
- *   2. the customer's latest message is an explicit yes (`isYes`),
- *   3. every item is still available at the price the customer was shown.
+ * Turns the draft into a real order. Every check must pass:
+ *   1. the conversation is awaiting confirmation (the summary was prepared and not edited since),
+ *   2. the summary was actually sent to the customer, and they answered AFTER it. A yes typed
+ *      earlier cannot be reused, so the order is never placed before the customer sees it,
+ *   3. that answer is typed or tapped, never a voice note: a transcript can mishear "yes",
+ *   4. the answer is an explicit yes (`isYes`),
+ *   5. every item is still available at the price the customer was shown.
  * If prices or availability changed, the draft is refreshed and the customer must confirm
  * again. Calling it twice never creates two orders. Call inside withTenant.
  */
@@ -89,17 +100,7 @@ export async function confirmOrder(
     hasItems: draft.items.length > 0,
   });
 
-  const [latest] = await tx
-    .select({ body: messages.body })
-    .from(messages)
-    .where(and(eq(messages.conversationId, conversationId), eq(messages.direction, "inbound")))
-    .orderBy(desc(messages.createdAt))
-    .limit(1);
-  if (!latest?.body || !opts.isYes(latest.body)) {
-    throw new OrderDraftError(
-      "the customer has not said an explicit yes to the summary; show the summary and ask them to confirm",
-    );
-  }
+  await assertCustomerAgreed(tx, conversationId, row.orderDraft, opts.isYes);
 
   const current = await tx
     .select()
@@ -159,4 +160,64 @@ export async function confirmOrder(
     .where(eq(conversations.id, conversationId));
 
   return { status: "confirmed", orderId: order!.id, summary, alreadyConfirmed: false };
+}
+
+/**
+ * Throws unless the customer answered the order summary, after seeing it, with a typed or
+ * tapped explicit yes. Each failure explains what to do next, because the model reads it.
+ */
+async function assertCustomerAgreed(
+  tx: Tx,
+  conversationId: string,
+  rawDraft: unknown,
+  isYes: (text: string) => boolean,
+): Promise<void> {
+  const since = (rawDraft as { awaitingSince?: unknown } | null)?.awaitingSince;
+  if (typeof since !== "string") {
+    throw new OrderDraftError(
+      "the order summary was never requested; call request_confirmation and show it to the customer",
+    );
+  }
+
+  // The first real reply after the summary was prepared is the message that showed it.
+  const [shown] = await tx
+    .select({ createdAt: messages.createdAt })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.direction, "outbound"),
+        ne(messages.type, "notice"),
+        gt(messages.createdAt, new Date(since)),
+      ),
+    )
+    .orderBy(asc(messages.createdAt))
+    .limit(1);
+  if (!shown) {
+    throw new OrderDraftError(
+      "the customer has not seen the summary yet; send it and wait for their answer, then confirm on their next message",
+    );
+  }
+
+  const [latest] = await tx
+    .select({ type: messages.type, body: messages.body, createdAt: messages.createdAt })
+    .from(messages)
+    .where(and(eq(messages.conversationId, conversationId), eq(messages.direction, "inbound")))
+    .orderBy(desc(messages.createdAt))
+    .limit(1);
+  if (!latest || latest.createdAt <= shown.createdAt) {
+    throw new OrderDraftError(
+      "the customer has not answered since the summary was shown; wait for their reply",
+    );
+  }
+  if (latest.type === "audio") {
+    throw new OrderDraftError(
+      "the customer's latest message is a voice note; a spoken yes is not enough because it can be misheard. Ask them to tap Confirm or type YES",
+    );
+  }
+  if (!latest.body || !isYes(latest.body)) {
+    throw new OrderDraftError(
+      "the customer has not said an explicit yes to the summary; show the summary and ask them to confirm",
+    );
+  }
 }

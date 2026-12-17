@@ -1,6 +1,6 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { MockLanguageModelV4 } from "ai/test";
 import {
   createLogger,
@@ -17,6 +17,9 @@ import {
 } from "@app/core";
 import {
   conversations,
+  knowledgeItems,
+  orders,
+  phoneNumbers,
   DEMO_KNOWLEDGE,
   importKnowledge,
   messages,
@@ -32,10 +35,18 @@ const t = setupTestDb("voice");
 const log = createLogger({ service: "test", level: "silent" });
 const OGG = "audio/ogg; codecs=opus";
 
+// Open all day, so the tests do not depend on the time they run at.
+const ALWAYS_OPEN = Object.fromEntries(
+  ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].map((d) => [d, ["00:00", "24:00"]]),
+);
+
 before(async () => {
   await t.create();
   const { clientId } = t.tenant;
-  await withTenant(t.db, clientId, (tx) => importKnowledge(tx, clientId, DEMO_KNOWLEDGE));
+  const knowledge = DEMO_KNOWLEDGE.map((k) =>
+    k.kind === "hours" ? { ...k, data: { week: ALWAYS_OPEN } } : k,
+  );
+  await withTenant(t.db, clientId, (tx) => importKnowledge(tx, clientId, knowledge));
 });
 after(() => t.destroy());
 
@@ -342,8 +353,16 @@ test("the stored per-number token is used to download the recording", async () =
   const { job, mediaId } = await voiceNote("923005550014");
   spy.addMedia(mediaId, { data: makeVoiceNote(3), mimeType: OGG });
 
-  await handleInbound(s.deps, job);
-  assert.deepEqual(seen, ["EAAG-per-number"]);
+  try {
+    await handleInbound(s.deps, job);
+    assert.deepEqual(seen, ["EAAG-per-number"]);
+  } finally {
+    // The number is shared by every test here: leave it as it was found.
+    await t.db
+      .update(phoneNumbers)
+      .set({ accessTokenEncrypted: null })
+      .where(eq(phoneNumbers.waPhoneNumberId, t.waPhoneNumberId));
+  }
 });
 
 test("with no speech service configured, a voice note gets the 'please type' reply", async () => {
@@ -364,4 +383,134 @@ test("typed messages are untouched by all this", async () => {
   await handleInbound(s.deps, job);
   assert.equal(speech.calls.length, 0);
   assert.equal((await outbound(job.conversationId))[0]!.body, "Chicken Biryani Rs 450 ki hai.");
+});
+
+// ---------------------------------------------------------------- reading a voice order back
+
+const toolCall = (toolName: string, input: () => object | Promise<object>) => async () => ({
+  content: [
+    {
+      type: "tool-call" as const,
+      toolCallId: `c-${Math.random().toString(36).slice(2)}`,
+      toolName,
+      input: JSON.stringify(await input()),
+    },
+  ],
+  finishReason: { unified: "tool-calls" as const, raw: undefined },
+  usage,
+  warnings: [] as never[],
+});
+const reply = (text: string) => async () => ({
+  content: [{ type: "text" as const, text }],
+  finishReason: { unified: "stop" as const, raw: undefined },
+  usage,
+  warnings: [] as never[],
+});
+/** A model that plays the given steps in order, one per model call. */
+const steps = (...list: (() => Promise<unknown>)[]) => {
+  let i = 0;
+  return new MockLanguageModelV4({
+    doGenerate: async () => (await list[Math.min(i++, list.length - 1)]!()) as never,
+  });
+};
+const itemId = async (name: string) =>
+  (
+    await t.db
+      .select()
+      .from(knowledgeItems)
+      .where(and(eq(knowledgeItems.clientId, t.tenant.clientId), eq(knowledgeItems.name, name)))
+  )[0]!.id;
+
+test("a voice order is read back with Confirm buttons; only a tap places it, never a spoken yes", async () => {
+  const from = "923005570001";
+  const biryani = await itemId("Chicken Biryani");
+
+  // Turn 1: the customer asks for two biryani in a voice note.
+  const one = await voiceNote(from);
+  const s1 = setup({
+    speech: new FakeSpeechToText(say("do chicken biryani chahiye")),
+    model: steps(
+      toolCall("update_order_draft", () => ({
+        changes: [{ action: "add", itemId: biryani, qty: 2 }],
+      })),
+      toolCall("request_confirmation", () => ({})),
+      reply("Maine suna: 2 x Chicken Biryani = Rs 900. Confirm karein?"),
+    ),
+  });
+  s1.whatsapp.addMedia(one.mediaId, { data: makeVoiceNote(5), mimeType: OGG });
+  await handleInbound(s1.deps, one.job);
+
+  const [readBack] = await outbound(one.job.conversationId);
+  assert.equal(readBack!.type, "interactive"); // Confirm / Change / Cancel buttons
+  assert.match(readBack!.body!, /Maine suna: 2 x Chicken Biryani/);
+  assert.equal((await conversation(one.job.conversationId)).state, "awaiting_confirmation");
+  assert.match(prompt(s1.model), /latest message is a voice note/); // told to read it back
+  assert.equal(
+    (await t.db.select().from(orders).where(eq(orders.conversationId, one.job.conversationId)))
+      .length,
+    0,
+  );
+
+  // Turn 2: the customer just says "haan" in another voice note. The model tries to confirm.
+  const two = await voiceNote(from);
+  const s2 = setup({
+    speech: new FakeSpeechToText(say("haan")),
+    model: steps(
+      toolCall("confirm_order", () => ({})),
+      reply("Awaaz se confirm nahi hota. Meharbani karke Confirm button dabayein."),
+    ),
+  });
+  s2.whatsapp.addMedia(two.mediaId, { data: makeVoiceNote(2), mimeType: OGG });
+  await handleInbound(s2.deps, two.job);
+
+  assert.equal(
+    (await t.db.select().from(orders).where(eq(orders.conversationId, one.job.conversationId)))
+      .length,
+    0,
+  ); // refused
+  assert.equal((await conversation(one.job.conversationId)).state, "awaiting_confirmation");
+  // The model was told why, in the tool's answer.
+  assert.match(JSON.stringify(s2.model.doGenerateCalls[1]!.prompt), /spoken yes is not enough/);
+
+  // Turn 3: the customer taps Confirm.
+  const tap = await t.seedInbound("tap1", "Haan, confirm", from, "interactive");
+  const s3 = setup({
+    speech: new FakeSpeechToText(say("unused")),
+    model: steps(
+      toolCall("confirm_order", () => ({})),
+      reply("Order confirm ho gaya. Total Rs 900."),
+    ),
+  });
+  await handleInbound(s3.deps, tap);
+
+  const placed = await t.db
+    .select()
+    .from(orders)
+    .where(eq(orders.conversationId, one.job.conversationId));
+  assert.equal(placed.length, 1);
+  assert.equal(placed[0]!.totalMinor, 90000);
+  assert.equal((await conversation(one.job.conversationId)).state, "confirmed");
+});
+
+test("the model cannot ask for a summary and confirm it in the same turn on an old yes", async () => {
+  const from = "923005570002";
+  const naan = await itemId("Naan");
+  // The customer said "ok" while still choosing items. They have not seen any summary.
+  await t.seedInbound("old1", "ok", from);
+  const job = await t.seedInbound("old2", "ok", from);
+  const model = steps(
+    toolCall("update_order_draft", () => ({ changes: [{ action: "add", itemId: naan, qty: 2 }] })),
+    toolCall("request_confirmation", () => ({})),
+    toolCall("confirm_order", () => ({})), // tries to place it straight away
+    reply("Summary bhej di hai: 2 x Naan Rs 80. Confirm karein?"),
+  );
+
+  await handleInbound(setup({ speech: new FakeSpeechToText(), model }).deps, job);
+
+  assert.equal(
+    (await t.db.select().from(orders).where(eq(orders.conversationId, job.conversationId))).length,
+    0,
+  );
+  assert.equal((await conversation(job.conversationId)).state, "awaiting_confirmation");
+  assert.match(JSON.stringify(model.doGenerateCalls[3]!.prompt), /has not seen the summary yet/);
 });
