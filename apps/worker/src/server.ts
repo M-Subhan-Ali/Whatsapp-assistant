@@ -43,7 +43,12 @@ const inboundDeps = {
   ai: aiConfig ?? undefined,
   // Without STT_* settings, voice notes get a "please type" reply.
   voice: speechConfig
-    ? { whatsapp, secretBox, speech: new OpenAiStyleSpeechToText(speechConfig) }
+    ? {
+        whatsapp,
+        secretBox,
+        speech: new OpenAiStyleSpeechToText(speechConfig),
+        usdPerMinute: speechConfig.usdPerMinute,
+      }
     : undefined,
 };
 

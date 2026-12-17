@@ -49,3 +49,30 @@ export async function getSpendTodayMicros(
     .where(and(eq(usageEvents.clientId, clientId), gte(usageEvents.createdAt, startOfDay)));
   return Number(row?.total ?? 0);
 }
+
+export type SpeechUsage = {
+  clientId: string;
+  conversationId: string;
+  /** Length of the recording. Billing is by the second, so it is stored rounded up. */
+  seconds: number;
+  /** Cost in millionths of a USD. */
+  costMicros: number;
+  /** Which speech service did the work. */
+  provider: string;
+};
+
+/**
+ * Records the speech-to-text work done for a voice note. It counts toward the client's daily
+ * cost ceiling like AI usage does. Call inside withTenant, in the same transaction that saves
+ * the result, so a retried job never records the same recording twice.
+ */
+export async function recordSpeechUsage(tx: Tx, usage: SpeechUsage): Promise<void> {
+  await tx.insert(usageEvents).values({
+    clientId: usage.clientId,
+    conversationId: usage.conversationId,
+    kind: "speech_seconds",
+    quantity: Math.ceil(usage.seconds),
+    costMicros: usage.costMicros,
+    metadata: { provider: usage.provider, seconds: usage.seconds },
+  });
+}

@@ -24,6 +24,7 @@ import {
   importKnowledge,
   messages,
   storePhoneNumberToken,
+  usageEvents,
   withTenant,
   handoffs,
 } from "@app/db";
@@ -86,6 +87,7 @@ function setup(opts: {
   whatsapp?: FakeWhatsAppClient;
   model?: MockLanguageModelV4;
   secretBox?: ReturnType<typeof createSecretBox>;
+  usdPerMinute?: number;
 }) {
   const queued: OutboundJob[] = [];
   const whatsapp = opts.whatsapp ?? new FakeWhatsAppClient();
@@ -95,7 +97,12 @@ function setup(opts: {
     log,
     enqueueOutbound: async (j) => void queued.push(j),
     ai: { model },
-    voice: { whatsapp, speech: opts.speech, secretBox: opts.secretBox },
+    voice: {
+      whatsapp,
+      speech: opts.speech,
+      secretBox: opts.secretBox,
+      usdPerMinute: opts.usdPerMinute,
+    },
   };
   return { deps, queued, whatsapp, model };
 }
@@ -513,4 +520,129 @@ test("the model cannot ask for a summary and confirm it in the same turn on an o
   );
   assert.equal((await conversation(job.conversationId)).state, "awaiting_confirmation");
   assert.match(JSON.stringify(model.doGenerateCalls[3]!.prompt), /has not seen the summary yet/);
+});
+
+// ---------------------------------------------------------------- audio deletion and billing
+
+const speechEvents = async (conversationId: string) =>
+  (
+    await t.db.select().from(usageEvents).where(eq(usageEvents.conversationId, conversationId))
+  ).filter((u) => u.kind === "speech_seconds");
+
+test("speech time and cost are recorded for a transcribed voice note", async () => {
+  const s = setup({ speech: new FakeSpeechToText(say("ek naan")), usdPerMinute: 0.006 });
+  const { job, mediaId } = await voiceNote("923005580001");
+  s.whatsapp.addMedia(mediaId, { data: makeVoiceNote(7.3), mimeType: OGG });
+
+  await handleInbound(s.deps, job);
+
+  const [event] = await speechEvents(job.conversationId);
+  assert.equal(event!.quantity, 8); // 7.3 seconds, billed by the second, rounded up
+  assert.equal(event!.costMicros, 730); // 7.3 s at $0.006 a minute
+  assert.deepEqual(event!.metadata, { provider: "fake", seconds: 7.3 });
+});
+
+test("without a configured price the cautious default is used", async () => {
+  const s = setup({ speech: new FakeSpeechToText(say("ek naan")) });
+  const { job, mediaId } = await voiceNote("923005580002");
+  s.whatsapp.addMedia(mediaId, { data: makeVoiceNote(60), mimeType: OGG });
+  await handleInbound(s.deps, job);
+  assert.equal((await speechEvents(job.conversationId))[0]!.costMicros, 10_000); // $0.01 a minute
+});
+
+test("unclear audio was still processed, so it is billed too", async () => {
+  const s = setup({
+    speech: new FakeSpeechToText(say("???", { confidence: 0.1 })),
+    usdPerMinute: 0.006,
+  });
+  const { job, mediaId } = await voiceNote("923005580003");
+  s.whatsapp.addMedia(mediaId, { data: makeVoiceNote(10), mimeType: OGG });
+
+  await handleInbound(s.deps, job);
+
+  const events = await speechEvents(job.conversationId);
+  assert.equal(events.length, 1);
+  assert.equal(events[0]!.quantity, 10);
+  assert.match((await outbound(job.conversationId))[0]!.body!, /saaf sunai nahi/);
+});
+
+test("nothing is billed when the speech service failed", async () => {
+  const speech = new FakeSpeechToText(async () => {
+    throw new SpeechToTextError("overloaded", 503);
+  });
+  const s = setup({ speech });
+  const { job, mediaId } = await voiceNote("923005580004");
+  s.whatsapp.addMedia(mediaId, { data: makeVoiceNote(5), mimeType: OGG });
+  await assert.rejects(handleInbound(s.deps, job), SpeechToTextError);
+  assert.equal((await speechEvents(job.conversationId)).length, 0);
+});
+
+test("a retried job is not billed twice", async () => {
+  let calls = 0;
+  const speech = new FakeSpeechToText(async () => {
+    if (++calls === 1) throw new SpeechToTextError("overloaded", 503);
+    return { provider: "fake", ...say("do naan") } as Transcript;
+  });
+  const s = setup({ speech });
+  const { job, mediaId } = await voiceNote("923005580005");
+  s.whatsapp.addMedia(mediaId, { data: makeVoiceNote(4), mimeType: OGG });
+
+  await assert.rejects(handleInbound(s.deps, job), SpeechToTextError);
+  await handleInbound(s.deps, job); // the retry by the queue
+  await handleInbound(s.deps, job); // and a duplicate delivery
+  assert.equal((await speechEvents(job.conversationId)).length, 1);
+});
+
+test("typed messages create no speech usage", async () => {
+  const s = setup({ speech: new FakeSpeechToText(say("unused")) });
+  const job = await t.seedInbound("typed2", "biryani kitne ki hai?", "923005580006");
+  await handleInbound(s.deps, job);
+  assert.equal((await speechEvents(job.conversationId)).length, 0);
+});
+
+test("the recording is wiped from memory as soon as it has been transcribed", async () => {
+  let heardRealAudio = false;
+  const speech = new FakeSpeechToText((input) => {
+    heardRealAudio = input.audio.some((byte) => byte !== 0); // the service gets the real bytes
+    return { provider: "fake", ...say("ek naan") } as Transcript;
+  });
+  const s = setup({ speech });
+  const { job, mediaId } = await voiceNote("923005580007");
+  s.whatsapp.addMedia(mediaId, { data: makeVoiceNote(3), mimeType: OGG });
+
+  await handleInbound(s.deps, job);
+
+  assert.equal(heardRealAudio, true);
+  const kept = speech.calls[0]!.audio;
+  assert.ok(kept.length > 0);
+  assert.ok(
+    kept.every((byte) => byte === 0),
+    "audio bytes should have been overwritten",
+  );
+});
+
+test("the recording is wiped even when the speech service fails", async () => {
+  const speech = new FakeSpeechToText(async () => {
+    throw new SpeechToTextError("overloaded", 503);
+  });
+  const s = setup({ speech });
+  const { job, mediaId } = await voiceNote("923005580008");
+  s.whatsapp.addMedia(mediaId, { data: makeVoiceNote(3), mimeType: OGG });
+
+  await assert.rejects(handleInbound(s.deps, job), SpeechToTextError);
+  assert.ok(speech.calls[0]!.audio.every((byte) => byte === 0));
+});
+
+test("only the words are kept: the message holds a media id and a transcript, no audio", async () => {
+  const s = setup({ speech: new FakeSpeechToText(say("ek naan")) });
+  const { job, mediaId } = await voiceNote("923005580009");
+  s.whatsapp.addMedia(mediaId, { data: makeVoiceNote(3), mimeType: OGG });
+  await handleInbound(s.deps, job);
+
+  const [row] = await t.db.select().from(messages).where(eq(messages.id, job.messageId));
+  assert.equal(row!.transcript, "ek naan");
+  assert.deepEqual(row!.raw, {
+    type: "audio",
+    audio: { id: mediaId, mime_type: OGG, voice: true },
+  });
 });
