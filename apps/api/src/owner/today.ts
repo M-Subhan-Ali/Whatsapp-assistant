@@ -54,6 +54,7 @@ export function todayBody(s: TodaySummary, ctx: Context) {
             </ul>`
       }
       ${more(s.newOrders.length, s.newOrderCount)}
+      <p class="small"><a href="/owner/orders">Open the Orders screen →</a></p>
     </section>
 
     <section class="card">

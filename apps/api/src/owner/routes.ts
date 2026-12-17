@@ -1,4 +1,13 @@
-import { getClientProfile, getTodaySummary, withTenant } from "@app/db";
+import {
+  changeOrderStatus,
+  countOrders,
+  getClientProfile,
+  getTodaySummary,
+  listOrders,
+  withTenant,
+  type OrderFilter,
+  type OrderStatus,
+} from "@app/db";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { login, logout, staffForToken, type AuthDeps } from "./auth.ts";
@@ -10,6 +19,14 @@ import {
   SESSION_COOKIE,
   type OwnerEnv,
 } from "./middleware.ts";
+import {
+  decodeCursor,
+  isFilter,
+  isNoticeCode,
+  isOrderStatus,
+  ordersBody,
+  type NoticeCode,
+} from "./orders.ts";
 import { layout, loginPage } from "./pages.ts";
 import { todayBody } from "./today.ts";
 
@@ -88,5 +105,59 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     );
   });
 
+  app.get("/orders", requireStaff(deps), requireCan("view_orders"), async (c) => {
+    const staff = c.get("staff");
+    const filter = isFilter(c.req.query("filter"))
+      ? (c.req.query("filter") as OrderFilter)
+      : "active";
+    const before = decodeCursor(c.req.query("before"));
+    const msg = c.req.query("msg");
+
+    const { list, counts } = await withTenant(deps.db, staff.clientId, async (tx) => ({
+      list: await listOrders(tx, { filter, before }),
+      counts: await countOrders(tx),
+    }));
+    return c.html(
+      layout({
+        title: "Orders",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/orders",
+        body: ordersBody({
+          list,
+          counts,
+          filter,
+          now: (deps.now ?? (() => new Date()))(),
+          notice: isNoticeCode(msg) ? msg : undefined,
+        }),
+      }),
+    );
+  });
+
+  app.post(
+    "/orders/:id/status",
+    requireStaff(deps),
+    requireCan("update_order_status"),
+    async (c) => {
+      const staff = c.get("staff");
+      const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+      const filter = isFilter(form.filter) ? form.filter : "active";
+      const back = (code: NoticeCode) =>
+        c.redirect(`/owner/orders?filter=${filter}&msg=${code}`, 303);
+
+      const id = c.req.param("id");
+      if (!UUID.test(id) || !isOrderStatus(form.from) || !isOrderStatus(form.to)) {
+        return back("not_allowed");
+      }
+
+      const result = await withTenant(deps.db, staff.clientId, (tx) =>
+        changeOrderStatus(tx, id, { from: form.from as OrderStatus, to: form.to as OrderStatus }),
+      );
+      return back(result.ok ? "ok" : result.reason);
+    },
+  );
+
   return app;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
