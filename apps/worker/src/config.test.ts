@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadWorkerEnv, resolveAiConfig } from "./config.ts";
+import { loadWorkerEnv, resolveAiConfig, resolveSpeechConfig } from "./config.ts";
 
 const base = { DATABASE_URL: "postgres://x/y" };
 const ai = (extra: Record<string, string>) => resolveAiConfig(loadWorkerEnv({ ...base, ...extra }));
@@ -44,5 +44,38 @@ test("giving only one price, or a bad price, is an error", () => {
   assert.throws(
     () => ai({ AI_MODEL: "a/b", AI_INPUT_USD_PER_MTOK: "0", AI_OUTPUT_USD_PER_MTOK: "15" }),
     /positive/,
+  );
+});
+
+const stt = (extra: Record<string, string>) =>
+  resolveSpeechConfig(loadWorkerEnv({ DATABASE_URL: "postgres://x/y", ...extra }));
+
+test("without speech settings, voice notes are not transcribed", () => {
+  assert.equal(stt({}), null);
+  assert.equal(stt({ STT_BASE_URL: "", STT_API_KEY: "", STT_MODEL: "" }), null);
+});
+
+test("speech settings are read when all three are set", () => {
+  assert.deepEqual(
+    stt({
+      STT_BASE_URL: "https://api.example.com/v1",
+      STT_API_KEY: "k",
+      STT_MODEL: "whisper-x",
+      STT_PROVIDER: "example",
+    }),
+    { baseUrl: "https://api.example.com/v1", apiKey: "k", model: "whisper-x", provider: "example" },
+  );
+  assert.equal(
+    stt({ STT_BASE_URL: "https://a/v1", STT_API_KEY: "k", STT_MODEL: "m" })!.provider,
+    "speech-to-text",
+  );
+});
+
+test("partial or unsafe speech settings are errors", () => {
+  assert.throws(() => stt({ STT_API_KEY: "k" }), /together/);
+  assert.throws(() => stt({ STT_BASE_URL: "https://a/v1", STT_MODEL: "m" }), /together/);
+  assert.throws(
+    () => stt({ STT_BASE_URL: "http://a/v1", STT_API_KEY: "k", STT_MODEL: "m" }),
+    /https/,
   );
 });

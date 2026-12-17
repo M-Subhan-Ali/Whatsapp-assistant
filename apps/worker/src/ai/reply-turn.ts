@@ -172,7 +172,7 @@ export async function runAndCommitTurn(deps: TurnDeps, turn: ReadyTurn): Promise
     orderDraft: turn.snapshot.orderDraft as { items?: [] },
     history: turn.snapshot.history.map((m) => ({
       role: m.direction === "inbound" ? "customer" : "assistant",
-      text: m.body,
+      text: m.viaVoice ? `[voice note] ${m.body}` : m.body,
     })),
     now,
     openStatus: hours.openStatus ?? undefined,

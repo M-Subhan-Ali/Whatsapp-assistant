@@ -1,6 +1,7 @@
 import {
   CloudApiWhatsAppClient,
   FakeWhatsAppClient,
+  OpenAiStyleSpeechToText,
   createSecretBox,
   captureError,
   createLogger,
@@ -15,7 +16,7 @@ import {
   enqueueOutbound,
 } from "@app/db";
 import type { InboundJob, OutboundJob, StatusJob } from "@app/db";
-import { loadWorkerEnv, resolveAiConfig } from "./config.ts";
+import { loadWorkerEnv, resolveAiConfig, resolveSpeechConfig } from "./config.ts";
 import { handleInbound } from "./handler.ts";
 import { sendOutbound } from "./send.ts";
 import { handleStatus } from "./status.ts";
@@ -33,12 +34,17 @@ const secretBox = env.ENCRYPTION_KEY ? createSecretBox(env.ENCRYPTION_KEY) : und
 const queue = await createQueue(env.DATABASE_URL);
 
 const aiConfig = resolveAiConfig(env);
+const speechConfig = resolveSpeechConfig(env);
 const inboundDeps = {
   db,
   log,
   enqueueOutbound: (job: OutboundJob) => enqueueOutbound(queue, job),
   // Without AI_MODEL the worker only echoes messages (development, no API key yet).
   ai: aiConfig ?? undefined,
+  // Without STT_* settings, voice notes get a "please type" reply.
+  voice: speechConfig
+    ? { whatsapp, secretBox, speech: new OpenAiStyleSpeechToText(speechConfig) }
+    : undefined,
 };
 
 await queue.work<InboundJob>(INBOUND_QUEUE, async (jobs) => {
@@ -80,7 +86,11 @@ await queue.work<StatusJob, void, { includeMetadata: true }>(
   },
 );
 log.info(
-  { mode: env.WHATSAPP_MODE, ai: aiConfig ? aiConfig.model : "off (echo mode)" },
+  {
+    mode: env.WHATSAPP_MODE,
+    ai: aiConfig ? aiConfig.model : "off (echo mode)",
+    voice: speechConfig ? speechConfig.provider : "off",
+  },
   "worker started",
 );
 

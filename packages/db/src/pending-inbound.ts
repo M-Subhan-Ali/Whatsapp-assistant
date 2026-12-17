@@ -6,7 +6,16 @@ import type { ConversationState } from "./conversation-state.ts";
 /** Customers type in bursts ("biryani", "2", "aur naan"). Wait this long for the burst to end. */
 export const INBOUND_DEBOUNCE_SECONDS = 2;
 
-export type PendingMessage = { id: string; type: string; body: string | null; createdAt: Date };
+export type PendingMessage = {
+  id: string;
+  type: string;
+  body: string | null;
+  /** For a voice note: what it said, once transcribed. */
+  transcript: string | null;
+  /** The message as WhatsApp sent it. For a voice note this holds the media id. */
+  raw: unknown;
+  createdAt: Date;
+};
 
 export type ClaimResult =
   | { action: "reply"; state: ConversationState; pending: PendingMessage[] }
@@ -33,6 +42,8 @@ async function loadPending(tx: Tx, conversationId: string): Promise<PendingMessa
       id: messages.id,
       type: messages.type,
       body: messages.body,
+      transcript: messages.transcript,
+      raw: messages.raw,
       createdAt: messages.createdAt,
     })
     .from(messages)
