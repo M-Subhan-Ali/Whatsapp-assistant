@@ -10,6 +10,7 @@ import {
   messages,
   orderItems,
   orders,
+  ownerNotifications,
   phoneNumbers,
 } from "./schema.ts";
 import { withTenant } from "./tenant.ts";
@@ -166,13 +167,28 @@ test("an explicit yes creates the order with a price snapshot", async () => {
   );
   const [conv] = await db.select().from(conversations).where(eq(conversations.id, conversationId));
   assert.equal(conv!.state, "confirmed");
+
+  // The owner is to be told: one pending alert for this order.
+  const alerts = await db
+    .select()
+    .from(ownerNotifications)
+    .where(eq(ownerNotifications.refId, res.orderId));
+  assert.deepEqual(
+    alerts.map((a) => [a.kind, a.status, a.clientId]),
+    [["new_order", "pending", clientId]],
+  );
 });
 
-test("confirming twice does not create a second order", async () => {
+test("confirming twice does not create a second order or a second alert", async () => {
   const again = await confirm();
   assert.equal(again.status, "confirmed");
   if (again.status === "confirmed") assert.equal(again.alreadyConfirmed, true);
   assert.equal(await orderCount(), 1);
+  const alerts = await db
+    .select()
+    .from(ownerNotifications)
+    .where(eq(ownerNotifications.clientId, clientId));
+  assert.equal(alerts.length, 1);
 });
 
 test("if the price changed after the summary, the customer must confirm again", async () => {

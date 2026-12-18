@@ -19,6 +19,7 @@ import type { InboundJob, OutboundJob, StatusJob } from "@app/db";
 import { loadWorkerEnv, resolveAiConfig, resolveSpeechConfig } from "./config.ts";
 import { handleInbound } from "./handler.ts";
 import { sendOutbound } from "./send.ts";
+import { sendDueOwnerAlerts } from "./owner-alerts.ts";
 import { handleStatus } from "./status.ts";
 
 const env = loadWorkerEnv();
@@ -90,6 +91,24 @@ await queue.work<StatusJob, void, { includeMetadata: true }>(
     }
   },
 );
+
+// Owner alerts (new orders, handoffs) are rows in the database; look for due ones every few seconds.
+const ALERT_POLL_MS = 5_000;
+let sendingAlerts = false;
+async function pollOwnerAlerts() {
+  if (sendingAlerts) return; // the last round is still running
+  sendingAlerts = true;
+  try {
+    await sendDueOwnerAlerts({ db, whatsapp, log, secretBox });
+  } catch (err) {
+    log.error({ err }, "owner alert round failed");
+    captureError(err);
+  } finally {
+    sendingAlerts = false;
+  }
+}
+const alertTimer = setInterval(() => void pollOwnerAlerts(), ALERT_POLL_MS);
+
 log.info(
   {
     mode: env.WHATSAPP_MODE,
@@ -101,6 +120,7 @@ log.info(
 
 async function shutdown() {
   log.info("worker stopping");
+  clearInterval(alertTimer);
   await queue.stop({ graceful: true });
   await sql.end();
   process.exit(0);

@@ -24,6 +24,19 @@ export type SendInteractiveInput = {
   accessToken?: string;
 };
 
+/** A pre-approved message. The only kind WhatsApp allows outside the 24-hour window. */
+export type SendTemplateInput = {
+  waPhoneNumberId: string;
+  to: string;
+  /** The template's name at Meta. */
+  name: string;
+  /** Language code the template was approved in, like "en" or "ur". */
+  language: string;
+  /** Values for {{1}}, {{2}}... in the body, in order. */
+  params: string[];
+  accessToken?: string;
+};
+
 export type SendResult = { waMessageId: string };
 
 export type DownloadMediaInput = {
@@ -40,6 +53,7 @@ export type DownloadedMedia = {
 export interface WhatsAppClient {
   sendText(input: SendTextInput): Promise<SendResult>;
   sendInteractive(input: SendInteractiveInput): Promise<SendResult>;
+  sendTemplate(input: SendTemplateInput): Promise<SendResult>;
   /** Fetches a voice note or other file the customer sent. Throws WhatsAppMediaError. */
   downloadMedia(input: DownloadMediaInput): Promise<DownloadedMedia>;
 }
@@ -74,6 +88,7 @@ export class WhatsAppMediaError extends Error {
 export class FakeWhatsAppClient implements WhatsAppClient {
   readonly sent: SendTextInput[] = [];
   readonly sentInteractive: SendInteractiveInput[] = [];
+  readonly sentTemplates: SendTemplateInput[] = [];
   /** Files "uploaded by customers", by media id. Add one with addMedia(). */
   private readonly media = new Map<string, DownloadedMedia>();
   private counter = 0;
@@ -96,6 +111,11 @@ export class FakeWhatsAppClient implements WhatsAppClient {
 
   async sendInteractive(input: SendInteractiveInput): Promise<SendResult> {
     this.sentInteractive.push(input);
+    return { waMessageId: this.nextId() };
+  }
+
+  async sendTemplate(input: SendTemplateInput): Promise<SendResult> {
+    this.sentTemplates.push(input);
     return { waMessageId: this.nextId() };
   }
 
@@ -163,6 +183,24 @@ export class CloudApiWhatsAppClient implements WhatsAppClient {
       to: input.to,
       type: "interactive",
       interactive: toCloudApiInteractive(input.interactive),
+    });
+  }
+
+  sendTemplate(input: SendTemplateInput): Promise<SendResult> {
+    return this.post(input.waPhoneNumberId, input.accessToken, {
+      messaging_product: "whatsapp",
+      to: input.to,
+      type: "template",
+      template: {
+        name: input.name,
+        language: { code: input.language },
+        components: [
+          {
+            type: "body",
+            parameters: input.params.map((text) => ({ type: "text", text })),
+          },
+        ],
+      },
     });
   }
 

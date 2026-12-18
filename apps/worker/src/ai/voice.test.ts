@@ -27,6 +27,9 @@ function client(
     async sendInteractive() {
       throw new Error("not used");
     },
+    async sendTemplate() {
+      throw new Error("not used");
+    },
     async downloadMedia(input) {
       calls.push(input);
       return download(input);

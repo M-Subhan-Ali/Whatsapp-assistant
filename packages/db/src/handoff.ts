@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Tx } from "./tenant.ts";
 import { conversations, handoffs, handoffReason } from "./schema.ts";
 import { nextState } from "./conversation-state.ts";
+import { queueOwnerNotification } from "./owner-notifications.ts";
 
 export type HandoffReason = (typeof handoffReason.enumValues)[number];
 
@@ -46,6 +47,11 @@ export async function handOffConversation(
       note: note?.slice(0, 500) ?? null,
     })
     .returning({ id: handoffs.id });
+  await queueOwnerNotification(tx, {
+    clientId: row.clientId,
+    kind: "handoff",
+    refId: created!.id,
+  });
   await tx
     .update(conversations)
     .set({
