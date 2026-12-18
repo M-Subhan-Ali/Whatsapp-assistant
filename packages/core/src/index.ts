@@ -24,3 +24,4 @@ export * from "./knowledge-input.ts";
 export * from "./settings-input.ts";
 export * from "./owner-alert-templates.ts";
 export * from "./working-hours.ts";
+export * from "./slots.ts";

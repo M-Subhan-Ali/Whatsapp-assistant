@@ -25,9 +25,18 @@ export type PromptKnowledgeItem = {
   name: string;
   description?: string | null;
   priceMinor?: number | null;
+  /** Services: how long one takes. A service with a length can be booked. */
+  durationMinutes?: number | null;
   available?: boolean;
   data?: unknown;
 };
+
+/** Can customers book something here? True when an available service has a length. */
+export function offersBookings(knowledge: PromptKnowledgeItem[]): boolean {
+  return knowledge.some(
+    (k) => k.kind === "service" && k.available !== false && (k.durationMinutes ?? 0) > 0,
+  );
+}
 
 export type PromptDraftItem = { name: string; qty: number; unitPriceMinor: number };
 export type PromptConversationState =
@@ -131,6 +140,14 @@ export function buildStaticBlock(
       "Services",
       of("service").map((k) => itemLine(k, client.currency)),
     ),
+    offersBookings(knowledge)
+      ? section("Bookings", [
+          "- Customers can book the services above. Use list_services, then check_slots for the day they want, then create_booking once they choose one of the times it returned.",
+          "- Offer only times that check_slots returned. Never invent, guess or promise a time, and never say a time is free without checking.",
+          '- Work out the date from "Business local time" under Right now, and pass it as YYYY-MM-DD. If the day is unclear, ask.',
+          "- After create_booking, repeat the service, the day and the time. A booking is not an order: do not use the order tools for it.",
+        ])
+      : "",
     section("Opening hours", text("hours")),
     section("Policies", text("policy")),
     section("FAQ", text("faq")),

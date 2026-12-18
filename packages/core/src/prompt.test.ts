@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildPrompt, formatMoney, type PromptInput } from "./prompt.ts";
+import {
+  buildPrompt,
+  buildStaticBlock,
+  formatMoney,
+  offersBookings,
+  type PromptInput,
+} from "./prompt.ts";
 
 const base: PromptInput = {
   client: {
@@ -175,4 +181,25 @@ test("the voice-note instruction never changes the cached static block", () => {
     buildPrompt({ ...base, voiceTurn: true }).staticBlock,
     buildPrompt(base).staticBlock,
   );
+});
+
+test("booking rules appear only when something can be booked", () => {
+  const client = {
+    name: "Salon",
+    businessType: "salon",
+    timezone: "Asia/Karachi",
+    currency: "PKR",
+    defaultLanguage: "en",
+  };
+  const cut = { kind: "service" as const, name: "Haircut", durationMinutes: 30 };
+  const block = (knowledge: Parameters<typeof buildStaticBlock>[1]) =>
+    buildStaticBlock(client, knowledge);
+  assert.match(block([cut]), /## Bookings[\s\S]*check_slots/);
+  assert.ok(!block([]).includes("## Bookings"));
+  assert.ok(!block([{ kind: "menu_item", name: "Tea" }]).includes("## Bookings"));
+  // A service with no length, or one switched off, cannot be booked.
+  assert.ok(!block([{ kind: "service", name: "On enquiry" }]).includes("## Bookings"));
+  assert.ok(!block([{ ...cut, available: false }]).includes("## Bookings"));
+  assert.equal(offersBookings([cut]), true);
+  assert.equal(offersBookings([{ ...cut, durationMinutes: 0 }]), false);
 });

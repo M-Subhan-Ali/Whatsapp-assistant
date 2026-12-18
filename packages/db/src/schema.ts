@@ -275,14 +275,24 @@ export const bookings = pgTable(
       .notNull()
       .references(() => customers.id),
     conversationId: uuid("conversation_id").references(() => conversations.id),
-    serviceId: uuid("service_id").references(() => knowledgeItems.id),
+    // A removed service leaves its bookings in place, with no service named.
+    serviceId: uuid("service_id").references(() => knowledgeItems.id, { onDelete: "set null" }),
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
     endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    // When the calendar is free again: the end plus the gap kept after this service, as it was
+    // when booked. A later change to the service's gap does not move bookings already made.
+    blockedUntil: timestamp("blocked_until", { withTimezone: true }).notNull(),
     status: bookingStatus("status").notNull().default("pending"),
     notes: text("notes"),
     createdAt: createdAt(),
   },
-  (t) => [index("bookings_client_starts_idx").on(t.clientId, t.startsAt)],
+  (t) => [
+    index("bookings_client_starts_idx").on(t.clientId, t.startsAt),
+    check(
+      "bookings_span_chk",
+      sql`${t.endsAt} > ${t.startsAt} and ${t.blockedUntil} >= ${t.endsAt}`,
+    ),
+  ],
 );
 
 export const handoffs = pgTable(
