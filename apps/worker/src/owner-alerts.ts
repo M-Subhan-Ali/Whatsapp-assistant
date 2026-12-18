@@ -9,7 +9,7 @@ import {
   pickAlertLanguage,
   renderAlertTemplate,
 } from "@app/core";
-import type { Logger, SecretBox, WhatsAppClient } from "@app/core";
+import type { AlertLanguage, Logger, SecretBox, WhatsAppClient } from "@app/core";
 import {
   MAX_NOTIFICATION_ATTEMPTS,
   getClientProfile,
@@ -22,7 +22,7 @@ import {
   ownerLastInboundAt,
   withTenant,
 } from "@app/db";
-import type { Db, DueNotification } from "@app/db";
+import type { AlertFacts, Db, DueNotification } from "@app/db";
 
 export type OwnerAlertDeps = {
   db: Db;
@@ -87,7 +87,11 @@ export async function sendOwnerAlert(
 
     const client = await getClientProfile(tx, item.clientId);
     const prefs = parseAlertPrefs(client.settings);
-    const wanted = alert.kind === "new_order" ? prefs.newOrders : prefs.handoffs;
+    const wanted = {
+      new_order: prefs.newOrders,
+      handoff: prefs.handoffs,
+      daily_summary: prefs.dailySummary,
+    }[alert.kind];
     if (!wanted) {
       await markNotificationSkipped(tx, alert.id, "alerts_off");
       return "skipped";
@@ -97,7 +101,12 @@ export async function sendOwnerAlert(
       return "skipped";
     }
 
-    const facts = await loadAlertFacts(tx, alert.kind, alert.refId);
+    // A summary covers the day the alert was queued for, even if it is sent after a retry.
+    const facts = await loadAlertFacts(tx, alert.kind, alert.refId, {
+      timeZone: client.timezone,
+      currency: client.currency,
+      day: alert.createdAt,
+    });
     if (!facts) {
       await markNotificationSkipped(tx, alert.id, "not_found");
       return "skipped";
@@ -119,24 +128,7 @@ export async function sendOwnerAlert(
     }
 
     const language = pickAlertLanguage(client.defaultLanguage);
-    const customer = cleanTemplateParam(facts.customerName ?? `+${facts.customerWaId}`);
-    const template =
-      facts.kind === "new_order"
-        ? OWNER_ALERT_TEMPLATES.new_order[language]
-        : OWNER_ALERT_TEMPLATES.handoff[language];
-    const params =
-      facts.kind === "new_order"
-        ? [
-            customer,
-            String(facts.itemCount),
-            cleanTemplateParam(formatMoney(facts.totalMinor, facts.currency)),
-          ]
-        : [
-            customer,
-            cleanTemplateParam(
-              (HANDOFF_REASON_WORDS[facts.reason] ?? HANDOFF_REASON_WORDS.other!)[language],
-            ),
-          ];
+    const { template, params } = describeAlert(facts, language);
 
     const to = prefs.phone.replace(/\D/g, "");
     const target = { waPhoneNumberId: facts.connection.waPhoneNumberId, to, accessToken };
@@ -169,4 +161,40 @@ export async function sendOwnerAlert(
     await markNotificationSent(tx, alert.id, windowOpen ? "text" : "template", now);
     return "sent";
   });
+}
+
+/** The template and its values for an alert: the one place that decides what each kind says. */
+function describeAlert(facts: AlertFacts, language: AlertLanguage) {
+  const template = OWNER_ALERT_TEMPLATES[facts.kind][language];
+  switch (facts.kind) {
+    case "new_order":
+      return {
+        template,
+        params: [
+          cleanTemplateParam(facts.customerName ?? `+${facts.customerWaId}`),
+          String(facts.itemCount),
+          cleanTemplateParam(formatMoney(facts.totalMinor, facts.currency)),
+        ],
+      };
+    case "handoff":
+      return {
+        template,
+        params: [
+          cleanTemplateParam(facts.customerName ?? `+${facts.customerWaId}`),
+          cleanTemplateParam(
+            (HANDOFF_REASON_WORDS[facts.reason] ?? HANDOFF_REASON_WORDS.other!)[language],
+          ),
+        ],
+      };
+    case "daily_summary":
+      return {
+        template,
+        params: [
+          String(facts.ordersToday),
+          cleanTemplateParam(formatMoney(facts.salesTodayMinor, facts.currency)),
+          String(facts.chatsToday),
+          String(facts.needPerson),
+        ],
+      };
+  }
 }

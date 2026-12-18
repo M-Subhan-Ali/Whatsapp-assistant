@@ -10,7 +10,7 @@
  * "Utility"). Changing a body here means submitting a new version there.
  */
 
-export type OwnerAlertKind = "new_order" | "handoff";
+export type OwnerAlertKind = "new_order" | "handoff" | "daily_summary";
 export type AlertLanguage = "en" | "ur";
 
 export type AlertTemplate = {
@@ -46,6 +46,19 @@ export const OWNER_ALERT_TEMPLATES: Record<OwnerAlertKind, Record<AlertLanguage,
       name: "owner_handoff",
       language: "ur",
       body: "توجہ: {{1}} کو آپ کی مدد چاہیے: {{2}}۔ جواب دینے کے لیے ڈیش بورڈ کھولیں۔",
+    },
+  },
+  // {{1}} orders today, {{2}} sales today, {{3}} chats today, {{4}} chats still needing a person
+  daily_summary: {
+    en: {
+      name: "owner_daily_summary",
+      language: "en",
+      body: "Today's summary: {{1}} order(s), sales {{2}}, {{3}} chat(s). {{4}} still need a person. Open your dashboard for details.",
+    },
+    ur: {
+      name: "owner_daily_summary",
+      language: "ur",
+      body: "آج کا خلاصہ: {{1}} آرڈر، فروخت {{2}}، {{3}} چیٹ۔ {{4}} کو اب بھی آپ کی ضرورت ہے۔ تفصیل کے لیے ڈیش بورڈ کھولیں۔",
     },
   },
 };

@@ -128,7 +128,7 @@ function alertsSection(p: SettingsPage) {
     <form method="post" action="/owner/settings/alerts">
       ${box("newOrders", "A customer places a new order", on("newOrders"))}
       ${box("handoffs", "A chat needs a person", on("handoffs"))}
-      ${box("dailySummary", "Send me a summary at the end of each day", on("dailySummary"))}
+      ${box("dailySummary", "Send me a summary at the end of each day (about 9 pm, your local time)", on("dailySummary"))}
       <div class="field">
         <label for="phone">Send alerts to this WhatsApp number</label>
         <input
