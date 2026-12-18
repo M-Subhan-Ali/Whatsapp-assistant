@@ -21,6 +21,7 @@ import {
   countHandoffs,
   countOrders,
   getChat,
+  getChangeMarker,
   getClientProfile,
   getHours,
   getItem,
@@ -50,6 +51,7 @@ import {
 } from "@app/db";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { LIVE_SCRIPT } from "./live.ts";
 import { checkCurrentPassword, login, logout, staffForToken, type AuthDeps } from "./auth.ts";
 import {
   requireCan,
@@ -128,6 +130,19 @@ export function createOwnerRoutes(deps: OwnerDeps) {
   app.use("*", securityHeaders);
   app.use("*", sameOriginOnly);
 
+  /** The business's change marker, which live screens compare against to know when to refresh. */
+  const liveMarker = (clientId: string) =>
+    withTenant(deps.db, clientId, (tx) => getChangeMarker(tx));
+
+  app.get("/live.js", (c) => {
+    c.header("Content-Type", "text/javascript; charset=utf-8");
+    return c.body(LIVE_SCRIPT);
+  });
+
+  app.get("/pulse", requireStaff(deps), async (c) =>
+    c.json({ marker: await liveMarker(c.get("staff").clientId) }),
+  );
+
   app.get("/login", async (c) => {
     // Someone already logged in has no reason to see the login form.
     if (await staffForToken(deps, getCookie(c, SESSION_COOKIE))) return c.redirect("/owner", 302);
@@ -167,6 +182,8 @@ export function createOwnerRoutes(deps: OwnerDeps) {
 
   app.get("/", requireStaff(deps), requireCan("view_today"), async (c) => {
     const staff = c.get("staff");
+    // Read before the page's data, so a change in between shows up at the next check.
+    const live = await liveMarker(staff.clientId);
     const now = (deps.now ?? (() => new Date()))();
     // Everything below runs as this person's business only (row-level security).
     const { client, summary } = await withTenant(deps.db, staff.clientId, async (tx) => {
@@ -177,6 +194,7 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     return c.html(
       layout({
         title: "Today",
+        live,
         role: staff.role,
         email: staff.email,
         current: "/owner",
@@ -187,6 +205,8 @@ export function createOwnerRoutes(deps: OwnerDeps) {
 
   app.get("/orders", requireStaff(deps), requireCan("view_orders"), async (c) => {
     const staff = c.get("staff");
+    // Read before the page's data, so a change in between shows up at the next check.
+    const live = await liveMarker(staff.clientId);
     const filter = isFilter(c.req.query("filter"))
       ? (c.req.query("filter") as OrderFilter)
       : "active";
@@ -200,6 +220,7 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     return c.html(
       layout({
         title: "Orders",
+        live,
         role: staff.role,
         email: staff.email,
         current: "/owner/orders",
@@ -241,6 +262,8 @@ export function createOwnerRoutes(deps: OwnerDeps) {
 
   app.get("/chats", requireStaff(deps), requireCan("view_conversations"), async (c) => {
     const staff = c.get("staff");
+    // Read before the page's data, so a change in between shows up at the next check.
+    const live = await liveMarker(staff.clientId);
     const requested = c.req.query("filter");
     const filter: ChatFilter = isChatFilter(requested) ? requested : "waiting";
     const before = decodeChatCursor(c.req.query("before"));
@@ -252,6 +275,7 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     return c.html(
       layout({
         title: "Chats",
+        live,
         role: staff.role,
         email: staff.email,
         current: "/owner/chats",
@@ -262,6 +286,8 @@ export function createOwnerRoutes(deps: OwnerDeps) {
 
   app.get("/chats/:id", requireStaff(deps), requireCan("view_conversations"), async (c) => {
     const staff = c.get("staff");
+    // Read before the page's data, so a change in between shows up at the next check.
+    const live = await liveMarker(staff.clientId);
     const id = c.req.param("id");
     if (!UUID.test(id)) return c.text("Not found", 404);
 
@@ -276,6 +302,7 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     return c.html(
       layout({
         title: "Chat",
+        live,
         role: staff.role,
         email: staff.email,
         current: "/owner/chats",
@@ -350,6 +377,8 @@ export function createOwnerRoutes(deps: OwnerDeps) {
 
   app.get("/handoffs", requireStaff(deps), requireCan("resolve_handoff"), async (c) => {
     const staff = c.get("staff");
+    // Read before the page's data, so a change in between shows up at the next check.
+    const live = await liveMarker(staff.clientId);
     const requested = c.req.query("status");
     const status: HandoffStatus = isHandoffStatus(requested) ? requested : "open";
     const before = decodeHandoffCursor(c.req.query("before"));
@@ -362,6 +391,7 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     return c.html(
       layout({
         title: "Handoffs",
+        live,
         role: staff.role,
         email: staff.email,
         current: "/owner/handoffs",
