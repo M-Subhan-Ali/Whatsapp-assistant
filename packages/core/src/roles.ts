@@ -14,6 +14,8 @@ export type Action =
   | "take_over_chat"
   | "resolve_handoff"
   | "view_results"
+  | "view_bookings"
+  | "manage_bookings"
   | "toggle_availability"
   | "edit_menu"
   | "edit_settings"
@@ -27,6 +29,9 @@ const STAFF_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   "take_over_chat",
   "resolve_handoff",
   "view_results",
+  // Running the day's appointments (seeing, cancelling, marking done) is shift work, like orders.
+  "view_bookings",
+  "manage_bookings",
   // "Sold out" and "back in stock" are daily work during a shift. Changing what is on the
   // menu, or its prices, is not.
   "toggle_availability",

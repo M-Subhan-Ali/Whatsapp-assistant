@@ -142,6 +142,7 @@ test("live screens carry the marker they were drawn with and load the script", a
     "/owner/chats",
     `/owner/chats/${conversationId}`,
     "/owner/handoffs",
+    "/owner/bookings",
   ]) {
     const res = await get(path, token);
     assert.equal(res.status, 200, path);

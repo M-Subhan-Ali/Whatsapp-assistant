@@ -64,6 +64,11 @@ const STYLES = raw(`
   .status-preparing { background:#e8f1fe; color:#0b4fa8; }
   .status-ready { background:#e7f7ee; color:#05603a; }
   .status-cancelled { background:#fef3f2; color:var(--bad); }
+  .status-confirmed { background:#e7f7ee; color:#05603a; }
+  .status-held { background:#fff4e5; color:#8a4b00; }
+  .status-done { background:#eef0f2; color:var(--muted); }
+  .status-expired { background:#f3f4f6; color:var(--muted); }
+  .booking.dim { opacity:.6; }
   a.button-link { display:inline-block; padding:.65rem 1rem; border-radius:.5rem; background:#fff; color:var(--ink); border:1px solid #b9c2cb; text-decoration:none; }
   input[type=time] { padding:.45rem .5rem; font:inherit; border:1px solid #b9c2cb; border-radius:.5rem; }
   select { width:100%; padding:.65rem .75rem; font:inherit; border:1px solid #b9c2cb; border-radius:.5rem; background:#fff; }
@@ -85,6 +90,7 @@ export type NavItem = { href: string; label: string; needs: Action };
 export const NAV: NavItem[] = [
   { href: "/owner", label: "Today", needs: "view_today" },
   { href: "/owner/orders", label: "Orders", needs: "view_orders" },
+  { href: "/owner/bookings", label: "Bookings", needs: "view_bookings" },
   { href: "/owner/chats", label: "Chats", needs: "view_conversations" },
   { href: "/owner/handoffs", label: "Handoffs", needs: "resolve_handoff" },
   { href: "/owner/results", label: "Results", needs: "view_results" },

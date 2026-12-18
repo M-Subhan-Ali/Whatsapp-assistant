@@ -86,6 +86,19 @@ export function addDays(date: string, days: number): string {
   return new Date(Date.UTC(p.y, p.m - 1, p.d) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
+/** The Monday on or before this date ("YYYY-MM-DD"): the first day of its week, as owners see it. */
+export function weekStart(date: string): string {
+  const p = parseDate(date);
+  if (!p) throw new Error(`not a date: ${date}`);
+  const sinceMonday = (new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay() + 6) % 7;
+  return addDays(date, -sinceMonday);
+}
+
+/** Is this a real calendar date written YYYY-MM-DD? */
+export function isCalendarDate(value: unknown): value is string {
+  return typeof value === "string" && parseDate(value) !== null;
+}
+
 function dayOf(date: string): Day {
   const p = parseDate(date);
   if (!p) throw new Error(`not a date: ${date}`);
