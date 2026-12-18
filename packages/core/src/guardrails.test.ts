@@ -66,3 +66,29 @@ test("both problems are reported together", () => {
   assert.equal(res.action, "retry");
   if (res.action === "retry") assert.equal(res.problems.length, 2);
 });
+
+test("a time or a count before a price is not mistaken for part of the price", () => {
+  // These are real booking replies: the comma after a time must not turn "00, Rs" into an amount.
+  assert.deepEqual(
+    extractAmountsMinor("Haircut tomorrow at 10:00, Rs 800. Shall I confirm?"),
+    [80000],
+  );
+  assert.deepEqual(extractAmountsMinor("Booked for 10:00 Rs 800"), [80000]);
+  assert.deepEqual(extractAmountsMinor("2 items, Rs 900 total"), [90000]);
+  assert.deepEqual(extractAmountsMinor("Monday 14 December, 10:30, Rs 1,060.50"), [106050]);
+  // Real amounts still read as before.
+  assert.deepEqual(extractAmountsMinor("Total 1,060 rupees"), [106000]);
+  assert.deepEqual(extractAmountsMinor("450 rupees and Rs 2500"), [45000, 250000]);
+  assert.deepEqual(extractAmountsMinor("Rs. 1,060"), [106000]);
+  assert.deepEqual(extractAmountsMinor("see you at 10:00, thanks"), []);
+});
+
+test("a booking reply that quotes the service price and a time is allowed", () => {
+  const known = new Set([80000]);
+  const reply = checkReply({
+    text: "Haircut tomorrow at 10:00, Rs 800. Shall I confirm?",
+    knownAmountsMinor: known,
+    handedOffBeforeTurn: false,
+  });
+  assert.equal(reply.action, "send");
+});

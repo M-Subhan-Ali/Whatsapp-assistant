@@ -12,7 +12,10 @@ import {
  * model never writes WhatsApp payloads, so it cannot produce a malformed one.
  */
 export type Presentation =
-  | { kind: "confirm" }
+  | {
+      kind: "confirm";
+      /** What is being confirmed; an order if not said. */ subject?: "order" | "booking";
+    }
   | {
       kind: "menu";
       items: {
@@ -62,7 +65,7 @@ export function buildOutgoing(
   if (!presentation) return { body: text };
 
   if (presentation.kind === "confirm") {
-    const interactive = confirmationButtons(text, opts.language);
+    const interactive = confirmationButtons(text, opts.language, presentation.subject);
     return { body: interactiveToText(interactive), interactive };
   }
 

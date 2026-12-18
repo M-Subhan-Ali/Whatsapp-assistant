@@ -20,6 +20,7 @@ import { loadWorkerEnv, resolveAiConfig, resolveSpeechConfig } from "./config.ts
 import { handleInbound } from "./handler.ts";
 import { sendOutbound } from "./send.ts";
 import { queueDueDailySummaries } from "@app/db";
+import { queueBookingReminders, sendDueBookingReminders } from "./booking-reminders.ts";
 import { sendDueOwnerAlerts } from "./owner-alerts.ts";
 import { handleStatus } from "./status.ts";
 
@@ -125,6 +126,27 @@ async function scheduleDailySummaries() {
 void scheduleDailySummaries();
 const summaryTimer = setInterval(() => void scheduleDailySummaries(), SUMMARY_CHECK_MS);
 
+// Once a minute, queue reminders for confirmed bookings that have come within a few hours, then
+// send whatever is due (including retries). Each booking is reminded once (see queueBookingReminders).
+const REMINDER_CHECK_MS = 60_000;
+let sendingReminders = false;
+async function runBookingReminders() {
+  if (sendingReminders) return; // the last round is still running
+  sendingReminders = true;
+  try {
+    const queued = await queueBookingReminders({ db });
+    if (queued > 0) log.info({ queued }, "booking reminders queued");
+    await sendDueBookingReminders({ db, whatsapp, log, secretBox });
+  } catch (err) {
+    log.error({ err }, "booking reminder round failed");
+    captureError(err);
+  } finally {
+    sendingReminders = false;
+  }
+}
+void runBookingReminders();
+const reminderTimer = setInterval(() => void runBookingReminders(), REMINDER_CHECK_MS);
+
 log.info(
   {
     mode: env.WHATSAPP_MODE,
@@ -138,6 +160,7 @@ async function shutdown() {
   log.info("worker stopping");
   clearInterval(alertTimer);
   clearInterval(summaryTimer);
+  clearInterval(reminderTimer);
   await queue.stop({ graceful: true });
   await sql.end();
   process.exit(0);

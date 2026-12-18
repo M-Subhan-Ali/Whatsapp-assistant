@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildDynamicBlock,
   buildPrompt,
   buildStaticBlock,
   formatMoney,
@@ -202,4 +203,43 @@ test("booking rules appear only when something can be booked", () => {
   assert.ok(!block([{ ...cut, available: false }]).includes("## Bookings"));
   assert.equal(offersBookings([cut]), true);
   assert.equal(offersBookings([{ ...cut, durationMinutes: 0 }]), false);
+});
+
+test("held bookings are shown to the model with their ids so it can confirm the right one", () => {
+  const client = {
+    name: "Salon",
+    businessType: "salon",
+    timezone: "Asia/Karachi",
+    currency: "PKR",
+    defaultLanguage: "en",
+  };
+  const base = { client, state: "browsing" as const, now: new Date("2026-12-13T08:00:00Z") };
+  const none = buildDynamicBlock(base);
+  assert.ok(!none.includes("held and waiting"));
+
+  const held = buildDynamicBlock({
+    ...base,
+    heldBookings: [
+      { id: "b-123", serviceName: "Haircut", startsAt: new Date("2026-12-14T05:00:00Z") },
+    ],
+  });
+  assert.match(held, /waiting for the customer's explicit yes/);
+  assert.match(held, /Haircut, Monday 14 December, 10:00 \(bookingId b-123\)/);
+  assert.match(held, /call confirm_booking with that bookingId/);
+});
+
+test("the booking rules say a hold needs the customer's yes before it is confirmed", () => {
+  const client = {
+    name: "Salon",
+    businessType: "salon",
+    timezone: "Asia/Karachi",
+    currency: "PKR",
+    defaultLanguage: "en",
+  };
+  const block = buildStaticBlock(client, [
+    { kind: "service", name: "Haircut", durationMinutes: 30 },
+  ]);
+  assert.match(block, /only HOLDS the time/);
+  assert.match(block, /Call confirm_booking only after they answer with an explicit yes/);
+  assert.match(block, /cancel_booking/);
 });

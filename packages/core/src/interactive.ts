@@ -94,6 +94,13 @@ const CONFIRM_LABELS: Record<Lang, [string, string, string]> = {
   urdu: ["ہاں، کنفرم", "تبدیلی کریں", "منسوخ"],
 };
 
+/** The middle button under a booking summary says "time", not "order". */
+const BOOKING_CHANGE_LABEL: Record<Lang, string> = {
+  english: "Change time",
+  roman_urdu: "Time badlein",
+  urdu: "وقت بدلیں",
+};
+
 const MENU_BUTTON: Record<Lang, string> = {
   english: "View menu",
   roman_urdu: "Menu dekhein",
@@ -104,8 +111,13 @@ const MENU_BUTTON: Record<Lang, string> = {
  * Confirm / Change / Cancel under an order summary. The confirm label is worded so that it
  * counts as an explicit yes when the customer taps it (see isExplicitYes).
  */
-export function confirmationButtons(body: string, language: Lang = "english"): Interactive {
-  const [yes, change, cancel] = CONFIRM_LABELS[language];
+export function confirmationButtons(
+  body: string,
+  language: Lang = "english",
+  subject: "order" | "booking" = "order",
+): Interactive {
+  const [yes, orderChange, cancel] = CONFIRM_LABELS[language];
+  const change = subject === "booking" ? BOOKING_CHANGE_LABEL[language] : orderChange;
   return normalizeInteractive({
     kind: "buttons",
     body,

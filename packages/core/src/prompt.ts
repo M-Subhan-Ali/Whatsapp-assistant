@@ -9,6 +9,7 @@
  * Nothing that changes per turn (time, state, draft, history) may appear in the static block.
  */
 
+import { reminderWhen } from "./booking-reminder-templates.ts";
 import { describeOpenStatus, type AfterHoursMode, type OpenStatus } from "./business-hours.ts";
 import { detectLanguage, LANGUAGE_RULES, type CustomerLanguage } from "./language.ts";
 
@@ -38,6 +39,21 @@ export function offersBookings(knowledge: PromptKnowledgeItem[]): boolean {
   );
 }
 
+/** A booking held for the customer that still needs their explicit yes. */
+export type HeldBookingLine = { id: string; serviceName: string | null; startsAt: Date };
+
+function heldBookingLines(held: HeldBookingLine[], timeZone: string): string[] {
+  if (held.length === 0) return [];
+  return [
+    "Bookings held and waiting for the customer's explicit yes:",
+    ...held.map(
+      (h) =>
+        `- ${h.serviceName ?? "Booking"}, ${reminderWhen(h.startsAt, timeZone)} (bookingId ${h.id})`,
+    ),
+    "If the customer now says an explicit yes, call confirm_booking with that bookingId. If they want a different time, cancel_booking it and check_slots again.",
+  ];
+}
+
 export type PromptDraftItem = { name: string; qty: number; unitPriceMinor: number };
 export type PromptConversationState =
   "browsing" | "building_order" | "awaiting_confirmation" | "confirmed" | "handed_off";
@@ -62,6 +78,8 @@ export type PromptInput = {
   afterHoursMode?: AfterHoursMode;
   /** True when the customer's latest message was a voice note (so its words are a transcript). */
   voiceTurn?: boolean;
+  /** Bookings held for this customer and waiting for their yes. */
+  heldBookings?: HeldBookingLine[];
 };
 
 export type BuiltPrompt = {
@@ -145,7 +163,9 @@ export function buildStaticBlock(
           "- Customers can book the services above. Use list_services, then check_slots for the day they want, then create_booking once they choose one of the times it returned.",
           "- Offer only times that check_slots returned. Never invent, guess or promise a time, and never say a time is free without checking.",
           '- Work out the date from "Business local time" under Right now, and pass it as YYYY-MM-DD. If the day is unclear, ask.',
-          "- After create_booking, repeat the service, the day and the time. A booking is not an order: do not use the order tools for it.",
+          "- create_booking only HOLDS the time. Show the customer the service, the day, the time and the price, and ask them to confirm; your reply gets Confirm / Change time / Cancel buttons. Call confirm_booking only after they answer with an explicit yes. Until then the booking is not made, and an unconfirmed hold is released after 30 minutes.",
+          "- To cancel, use my_bookings to find the booking, then cancel_booking. To move a booking, check_slots for the new time, create_booking, and cancel the old one once the new one is confirmed.",
+          "- A booking is not an order: do not use the order tools for it.",
         ])
       : "",
     section("Opening hours", text("hours")),
@@ -174,6 +194,8 @@ export function buildDynamicBlock(input: {
   openStatus?: OpenStatus;
   afterHoursMode?: AfterHoursMode;
   voiceTurn?: boolean;
+  /** Bookings held for this customer and waiting for their yes. */
+  heldBookings?: HeldBookingLine[];
 }): string {
   const { client, state, orderDraft, now } = input;
   const local = new Intl.DateTimeFormat("en-GB", {
@@ -202,6 +224,7 @@ export function buildDynamicBlock(input: {
     ...(input.voiceTurn ? [VOICE_TURN_GUIDE] : []),
     "Order draft:",
     draft,
+    ...heldBookingLines(input.heldBookings ?? [], client.timezone),
   ].join("\n");
 }
 
