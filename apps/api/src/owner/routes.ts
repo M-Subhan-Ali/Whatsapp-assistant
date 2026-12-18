@@ -1,8 +1,12 @@
 import {
+  addDays,
+  can,
   describeWeeklyHours,
   hashPassword,
   hashSessionToken,
+  isCalendarDate,
   isWithinServiceWindow,
+  localDate,
   parseAlertPrefs,
   parseWeeklyHours,
   validateAlertForm,
@@ -11,6 +15,8 @@ import {
   validateItemForm,
   validateNewStaffForm,
   validatePassword,
+  weekStart,
+  zonedTime,
 } from "@app/core";
 import {
   addStaff,
@@ -25,8 +31,11 @@ import {
   getClientProfile,
   getHours,
   getResults,
+  markBookingDone,
+  ownerCancelBooking,
   getItem,
   getTodaySummary,
+  listBookingsInRange,
   listChats,
   listHandoffs,
   listKnowledge,
@@ -53,6 +62,7 @@ import {
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { LIVE_SCRIPT } from "./live.ts";
+import { bookingsBody, isBookingNotice } from "./bookings.ts";
 import { parseRange, resultsBody } from "./results.ts";
 import { checkCurrentPassword, login, logout, staffForToken, type AuthDeps } from "./auth.ts";
 import {
@@ -204,6 +214,74 @@ export function createOwnerRoutes(deps: OwnerDeps) {
       }),
     );
   });
+
+  // ---------------------------------------------------------------- bookings
+
+  app.get("/bookings", requireStaff(deps), requireCan("view_bookings"), async (c) => {
+    const staff = c.get("staff");
+    const live = await liveMarker(staff.clientId);
+    const now = clockNow();
+    const { client, bookings } = await withTenant(deps.db, staff.clientId, async (tx) => {
+      const client = await getClientProfile(tx, staff.clientId);
+      const asked = c.req.query("week");
+      const thisWeek = weekStart(localDate(now, client.timezone));
+      const week = isCalendarDate(asked) ? weekStart(asked) : thisWeek;
+      return {
+        client,
+        bookings: {
+          week,
+          thisWeek,
+          rows: await listBookingsInRange(tx, {
+            from: zonedTime(week, 0, client.timezone),
+            to: zonedTime(addDays(week, 7), 0, client.timezone),
+          }),
+        },
+      };
+    });
+    const msg = c.req.query("msg");
+    return c.html(
+      layout({
+        title: "Bookings",
+        live,
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/bookings",
+        body: bookingsBody({
+          weekStart: bookings.week,
+          thisWeek: bookings.thisWeek,
+          bookings: bookings.rows,
+          timeZone: client.timezone,
+          now,
+          canManage: can(staff.role, "manage_bookings"),
+          notice: isBookingNotice(msg) ? msg : undefined,
+        }),
+      }),
+    );
+  });
+
+  /** Changes one booking, then goes back to the same week with a fixed message. */
+  const changeBooking = (path: "cancel" | "done") =>
+    app.post(
+      `/bookings/:id/${path}`,
+      requireStaff(deps),
+      requireCan("manage_bookings"),
+      async (c) => {
+        const staff = c.get("staff");
+        const form = textFields(await c.req.parseBody().catch(() => ({})));
+        const week = isCalendarDate(form.week) ? weekStart(form.week) : "";
+        const back = (code: string) =>
+          c.redirect(`/owner/bookings${week ? `?week=${week}&` : "?"}msg=${code}`, 303);
+
+        const id = c.req.param("id");
+        if (!UUID.test(id)) return back("not_found");
+        const result = await withTenant(deps.db, staff.clientId, (tx) =>
+          path === "cancel" ? ownerCancelBooking(tx, id) : markBookingDone(tx, id, clockNow()),
+        );
+        return back(result.ok ? (path === "cancel" ? "cancelled" : "done") : result.reason);
+      },
+    );
+  changeBooking("cancel");
+  changeBooking("done");
 
   app.get("/orders", requireStaff(deps), requireCan("view_orders"), async (c) => {
     const staff = c.get("staff");

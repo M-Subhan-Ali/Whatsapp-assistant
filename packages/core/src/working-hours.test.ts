@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import type { WeeklyHours } from "./business-hours.ts";
 import {
   addDays,
+  isCalendarDate,
   bookingFootprintMinutes,
   fitsOpeningHours,
   localDate,
   shiftsStartingOn,
+  weekStart,
   zonedTime,
 } from "./working-hours.ts";
 
@@ -136,4 +138,32 @@ test("a service takes up its length plus the gap kept after it", () => {
 test("a bad date is refused rather than guessed at", () => {
   assert.throws(() => zonedTime("2026-02-30", 0, KHI));
   assert.throws(() => shiftsStartingOn(week, KHI, "tomorrow"));
+});
+
+test("a week starts on Monday, whichever day of it you start from", () => {
+  // 14 December 2026 is a Monday.
+  for (const day of ["2026-12-14", "2026-12-15", "2026-12-17", "2026-12-20"]) {
+    assert.equal(weekStart(day), "2026-12-14", day);
+  }
+  assert.equal(weekStart("2026-12-21"), "2026-12-21");
+  // Across a month and a year boundary.
+  assert.equal(weekStart("2027-01-01"), "2026-12-28");
+  assert.equal(weekStart("2026-03-01"), "2026-02-23");
+  assert.throws(() => weekStart("not a date"));
+});
+
+test("only real calendar dates are accepted from a web address", () => {
+  assert.equal(isCalendarDate("2026-12-14"), true);
+  for (const bad of [
+    "2026-02-30",
+    "2026-13-01",
+    "14-12-2026",
+    "",
+    "2026-12-14T00:00",
+    null,
+    undefined,
+    20261214,
+  ]) {
+    assert.equal(isCalendarDate(bad), false, String(bad));
+  }
 });

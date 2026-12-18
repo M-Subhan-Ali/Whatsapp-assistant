@@ -33,3 +33,4 @@ export * from "./results.ts";
 export * from "./services.ts";
 export * from "./bookings.ts";
 export * from "./booking-reminders.ts";
+export * from "./bookings-admin.ts";
