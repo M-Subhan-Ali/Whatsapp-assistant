@@ -1,9 +1,11 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql as dsql } from "drizzle-orm";
 import { zonedTime } from "@app/core";
+import { createPresentation } from "./presentation.ts";
 import {
   bookings,
+  messages,
   clients,
   conversations,
   createDb,
@@ -120,7 +122,7 @@ after(async () => {
   await sql.end();
 });
 
-const tools = (clientId: string, conversationId: string) => {
+const tools = (clientId: string, conversationId: string, presentation = createPresentation()) => {
   const t = createBookingTools({
     db,
     clientId,
@@ -128,11 +130,15 @@ const tools = (clientId: string, conversationId: string) => {
     currency: "PKR",
     timeZone: KHI,
     now: () => NOW,
+    presentation,
   });
   return {
     list: t.list_services.execute as unknown as Execute,
     check: t.check_slots.execute as unknown as Execute,
     book: t.create_booking.execute as unknown as Execute,
+    confirm: t.confirm_booking.execute as unknown as Execute,
+    mine: t.my_bookings.execute as unknown as Execute,
+    cancel: t.cancel_booking.execute as unknown as Execute,
   };
 };
 const rowsFor = () => db.select().from(bookings).where(eq(bookings.clientId, shop));
@@ -165,10 +171,10 @@ test("a closed day has no times and points to the next day that has some", async
   assert.equal(res.nextDay.times[0], "09:00");
 });
 
-test("booking a time reserves it, with the gap after it kept free", async () => {
+test("booking a time holds it, with the gap after it kept free", async () => {
   const res = await tools(shop, chat).book({ serviceId: haircut, date: MON, time: "09:00" }, opts);
   assert.equal(res.ok, true);
-  assert.equal(res.booked, true);
+  assert.equal(res.held, true);
   assert.deepEqual(
     [res.service, res.day, res.startsAt, res.endsAt, res.price],
     ["Haircut", "Monday 14 December", "09:00", "10:00", "Rs 800"],
@@ -193,7 +199,7 @@ test("asking to book the same time again returns the same booking, not a second 
     opts,
   );
   assert.equal(again.ok, true);
-  assert.equal(again.booked, true);
+  assert.equal(again.held, true);
   assert.equal(again.alreadyBookedBefore, true);
   assert.deepEqual([again.startsAt, again.endsAt], ["09:00", "10:00"]);
   assert.equal((await rowsFor()).length, 1);
@@ -218,7 +224,7 @@ test("a time that is taken, off the grid, or outside opening hours cannot be boo
 
 test("the next customer can take the first time after the gap", async () => {
   const res = await tools(shop, chat2).book({ serviceId: haircut, date: MON, time: "10:30" }, opts);
-  assert.equal(res.booked, true);
+  assert.equal(res.held, true);
   assert.equal((await rowsFor()).length, 2);
 });
 
@@ -269,4 +275,164 @@ test("a cancelled booking gives its time back", async () => {
   await db.update(bookings).set({ status: "cancelled" }).where(eq(bookings.id, first!.id));
   const res = await tools(shop, chat).check({ serviceId: haircut, date: MON }, opts);
   assert.ok(res.times.includes("09:00"));
+});
+
+// ---------------------------------------------------------------- confirming and cancelling
+
+let msgNo = 0;
+/** What really happens in a chat after a hold: the summary is sent, then the customer answers. */
+async function talkAfterHold(
+  conversationId: string,
+  bookingId: string,
+  lines: { from: "assistant" | "customer"; body: string; type?: string; plusSeconds: number }[],
+) {
+  const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId));
+  for (const line of lines) {
+    msgNo += 1;
+    await db.insert(messages).values({
+      clientId: shop,
+      conversationId,
+      direction: line.from === "customer" ? "inbound" : "outbound",
+      type: line.type ?? "text",
+      body: line.body,
+      waMessageId: `wamid.bt.${run}.${msgNo}`,
+      status: line.from === "customer" ? "received" : "sent",
+      createdAt: new Date(booking!.createdAt.getTime() + line.plusSeconds * 1000),
+    });
+  }
+}
+
+test("create_booking only HOLDS the time, and asks for Confirm buttons under a booking summary", async () => {
+  const presentation = createPresentation();
+  const res = await tools(shop, chat, presentation).book(
+    { serviceId: haircut, date: TUE, time: "09:00" },
+    opts,
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.held, true);
+  assert.equal(res.status, "held_waiting_for_customer_yes");
+  assert.equal(res.day, "Tuesday 15 December");
+  assert.match(res.instruction, /only HELD/);
+  assert.match(res.instruction, /confirm_booking only after/);
+  assert.deepEqual(presentation.get(), { kind: "confirm", subject: "booking" });
+  const [row] = await db.select().from(bookings).where(eq(bookings.id, res.bookingId));
+  assert.equal(row!.status, "pending");
+});
+
+test("confirm_booking refuses until the customer has seen the summary and said an explicit yes", async () => {
+  const [hold] = await db
+    .select()
+    .from(bookings)
+    .where(and(eq(bookings.clientId, shop), eq(bookings.startsAt, zonedTime(TUE, 9 * 60, KHI))));
+  const t = tools(shop, chat);
+
+  const early = await t.confirm({ bookingId: hold!.id }, opts);
+  assert.equal(early.ok, false);
+  assert.match(early.error, /not seen the booking summary/);
+
+  await talkAfterHold(chat, hold!.id, [
+    { from: "assistant", body: "Haircut Tuesday 09:00, confirm?", plusSeconds: 1 },
+  ]);
+  assert.match((await t.confirm({ bookingId: hold!.id }, opts)).error, /not answered since/);
+
+  await talkAfterHold(chat, hold!.id, [
+    { from: "customer", body: "can you do later?", plusSeconds: 2 },
+  ]);
+  assert.match((await t.confirm({ bookingId: hold!.id }, opts)).error, /explicit yes/);
+
+  await talkAfterHold(chat, hold!.id, [
+    { from: "customer", body: "yes", type: "audio", plusSeconds: 3 },
+  ]);
+  assert.match((await t.confirm({ bookingId: hold!.id }, opts)).error, /voice note/);
+  assert.equal(
+    (await db.select().from(bookings).where(eq(bookings.id, hold!.id)))[0]!.status,
+    "pending",
+  );
+
+  await talkAfterHold(chat, hold!.id, [{ from: "customer", body: "Yes, confirm", plusSeconds: 4 }]);
+  const done = await t.confirm({ bookingId: hold!.id }, opts);
+  assert.equal(done.ok, true);
+  assert.equal(done.confirmed, true);
+  assert.deepEqual(
+    [done.service, done.day, done.startsAt],
+    ["Haircut", "Tuesday 15 December", "09:00"],
+  );
+  assert.equal(
+    (await db.select().from(bookings).where(eq(bookings.id, hold!.id)))[0]!.status,
+    "confirmed",
+  );
+
+  const again = await t.confirm({ bookingId: hold!.id }, opts);
+  assert.equal(again.alreadyConfirmed, true);
+});
+
+test("asking to book a time that is already confirmed does not ask for confirmation again", async () => {
+  const presentation = createPresentation();
+  const res = await tools(shop, chat, presentation).book(
+    { serviceId: haircut, date: TUE, time: "09:00" },
+    opts,
+  );
+  assert.equal(res.held, false);
+  assert.equal(res.status, "confirmed");
+  assert.equal(presentation.get(), null);
+});
+
+test("my_bookings lists this customer's own bookings with ids, and nobody else's", async () => {
+  const mine = await tools(shop, chat).mine({}, opts);
+  assert.equal(mine.ok, true);
+  const tue = mine.bookings.find((b: Reply) => b.date === TUE);
+  assert.ok(tue);
+  assert.deepEqual(
+    [tue.service, tue.day, tue.startsAt, tue.status],
+    ["Haircut", "Tuesday 15 December", "09:00", "confirmed"],
+  );
+  assert.match(tue.bookingId, /^[0-9a-f-]{36}$/);
+
+  const theirs = await tools(shop, chat2).mine({}, opts);
+  assert.ok(!theirs.bookings.some((b: Reply) => b.bookingId === tue.bookingId));
+});
+
+test("a customer can cancel their own booking but not someone else's", async () => {
+  const mine = await tools(shop, chat).mine({}, opts);
+  const tue = mine.bookings.find((b: Reply) => b.date === TUE);
+
+  const stranger = await tools(shop, chat2).cancel({ bookingId: tue.bookingId }, opts);
+  assert.equal(stranger.ok, false);
+  assert.equal(
+    (await db.select().from(bookings).where(eq(bookings.id, tue.bookingId)))[0]!.status,
+    "confirmed",
+  );
+
+  const gone = await tools(shop, chat).cancel({ bookingId: tue.bookingId }, opts);
+  assert.equal(gone.ok, true);
+  assert.equal(gone.cancelled, true);
+  assert.equal(
+    (await db.select().from(bookings).where(eq(bookings.id, tue.bookingId)))[0]!.status,
+    "cancelled",
+  );
+
+  const twice = await tools(shop, chat).cancel({ bookingId: tue.bookingId }, opts);
+  assert.equal(twice.alreadyCancelled, true);
+
+  // The time is free again for anyone.
+  const slots = await tools(shop, chat2).check({ serviceId: haircut, date: TUE }, opts);
+  assert.ok(slots.times.includes("09:00"));
+});
+
+test("a hold nobody confirms runs out, and the model is told to start again", async () => {
+  const res = await tools(shop, chat2).book({ serviceId: haircut, date: TUE, time: "10:30" }, opts);
+  assert.equal(res.held, true);
+  await db.execute(
+    dsql`update bookings set created_at = now() - interval '31 minutes' where id = ${res.bookingId}`,
+  );
+  await talkAfterHold(chat2, res.bookingId, [
+    { from: "assistant", body: "confirm?", plusSeconds: 1 },
+    { from: "customer", body: "yes", plusSeconds: 2 },
+  ]);
+  const late = await tools(shop, chat2).confirm({ bookingId: res.bookingId }, opts);
+  assert.equal(late.ok, false);
+  assert.match(late.error, /hold ran out/);
+  // And the time is already free for someone else.
+  const slots = await tools(shop, chat).check({ serviceId: haircut, date: TUE }, opts);
+  assert.ok(slots.times.includes("10:30"));
 });

@@ -106,3 +106,23 @@ test("the plain-text version numbers the options", () => {
   const text = interactiveToText(confirmationButtons("Total Rs 100", "english"));
   assert.equal(text, "Total Rs 100\n\n1. Yes, confirm\n2. Change order\n3. Cancel");
 });
+
+test("a booking summary asks to change the time, not the order, and a tapped Yes still counts as yes", () => {
+  for (const lang of ["english", "roman_urdu", "urdu"] as const) {
+    const booking = confirmationButtons("Haircut, Monday 10:00", lang, "booking");
+    const order = confirmationButtons("Total Rs 1,060", lang);
+    assert.equal(booking.kind, "buttons");
+    if (booking.kind !== "buttons" || order.kind !== "buttons") return;
+    assert.deepEqual(
+      booking.buttons.map((b) => b.id),
+      ["confirm_yes", "confirm_change", "confirm_cancel"],
+    );
+    // Only the middle label differs, and neither mentions the other's subject.
+    assert.equal(booking.buttons[0]!.title, order.buttons[0]!.title);
+    assert.notEqual(booking.buttons[1]!.title, order.buttons[1]!.title);
+    assert.equal(booking.buttons[2]!.title, order.buttons[2]!.title);
+  }
+  const english = confirmationButtons("x", "english", "booking");
+  assert.ok(english.kind === "buttons" && english.buttons[1]!.title === "Change time");
+  assert.ok(english.kind === "buttons" && isExplicitYes(english.buttons[0]!.title));
+});

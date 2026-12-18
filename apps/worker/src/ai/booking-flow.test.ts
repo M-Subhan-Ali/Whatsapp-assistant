@@ -113,37 +113,84 @@ test("a salon's assistant is offered the booking tools and the booking rules", a
   assert.ok(JSON.stringify(first.prompt).includes("Offer only times that check_slots returned"));
 });
 
-test("a customer books a haircut through the assistant, end to end", async () => {
+test("a customer holds a haircut through the assistant, then confirms it with a yes", async () => {
   const tomorrow = addDays(localDate(new Date(), KHI), 1);
   const id = await serviceId();
-  const model = script(
+  const from = "923007770002";
+
+  // Turn 1: the model finds a time and holds it, then asks the customer to confirm.
+  const first = script(
     call("list_services", {}),
     call("check_slots", { serviceId: id, date: tomorrow }),
     call("create_booking", { serviceId: id, date: tomorrow, time: "10:00" }),
-    say("Done! Your haircut is booked for 10:00 tomorrow."),
+    say("Haircut tomorrow at 10:00, Rs 800. Shall I confirm?"),
   );
-  const { deps, queued } = setup(model);
-  const job = await t.seedInbound("b2", "Haircut tomorrow at 10 please", "923007770002");
-  await handleInbound(deps, job);
+  const job = await t.seedInbound("b2", "Haircut tomorrow at 10 please", from);
+  await handleInbound(setup(first).deps, job);
 
-  // The slot list the model saw really contained the time it then booked.
-  assert.ok(JSON.stringify(model.doGenerateCalls[2]!.prompt).includes("10:00"));
-
-  const [booking] = await t.db
+  // The slot list the model saw really contained the time it then held.
+  assert.ok(JSON.stringify(first.doGenerateCalls[2]!.prompt).includes("10:00"));
+  const [held] = await t.db
     .select()
     .from(bookings)
     .where(eq(bookings.conversationId, job.conversationId));
-  assert.ok(booking, "a booking was made");
-  assert.equal(booking.status, "pending");
-  assert.equal(booking.startsAt.toISOString(), zonedTime(tomorrow, 10 * 60, KHI).toISOString());
-  assert.equal(booking.endsAt.getTime() - booking.startsAt.getTime(), 30 * 60_000);
-  assert.equal(booking.blockedUntil.getTime() - booking.endsAt.getTime(), 10 * 60_000);
+  assert.ok(held, "a hold was made");
+  assert.equal(held.status, "pending");
+  assert.equal(held.startsAt.toISOString(), zonedTime(tomorrow, 10 * 60, KHI).toISOString());
+  assert.equal(held.endsAt.getTime() - held.startsAt.getTime(), 30 * 60_000);
+  assert.equal(held.blockedUntil.getTime() - held.endsAt.getTime(), 10 * 60_000);
 
-  const reply = (
+  // The summary went out with Confirm / Change time / Cancel buttons, not as plain text.
+  const summary = (
     await t.db.select().from(messages).where(eq(messages.conversationId, job.conversationId))
   ).find((m) => m.direction === "outbound");
-  assert.match(reply?.body ?? "", /booked for 10:00 tomorrow/);
+  assert.equal(summary?.type, "interactive");
+  const buttons = (summary?.raw as { buttons?: { id: string; title: string }[] } | null)?.buttons;
+  assert.deepEqual(
+    buttons?.map((b) => b.title),
+    ["Yes, confirm", "Change time", "Cancel"],
+  );
+
+  // Turn 2: the customer taps Confirm. The model is told a hold is waiting, and confirms it.
+  const second = script(
+    call("confirm_booking", { bookingId: held.id }),
+    say("Confirmed! See you tomorrow at 10:00."),
+  );
+  const { deps, queued } = setup(second);
+  await handleInbound(deps, await t.seedInbound("b2b", "Yes, confirm", from));
+
+  const prompt = JSON.stringify(second.doGenerateCalls[0]!.prompt);
+  assert.ok(prompt.includes("waiting for the customer's explicit yes"));
+  assert.ok(prompt.includes(held.id));
+  const [confirmed] = await t.db.select().from(bookings).where(eq(bookings.id, held.id));
+  assert.equal(confirmed!.status, "confirmed");
   assert.equal(queued.length, 1);
+});
+
+test("the model cannot confirm a booking on its own: with no yes from the customer it stays held", async () => {
+  const tomorrow = addDays(localDate(new Date(), KHI), 1);
+  const id = await serviceId();
+  const from = "923007770004";
+  const model = script(
+    call("create_booking", { serviceId: id, date: tomorrow, time: "15:00" }),
+    // The model jumps straight to confirming, in the same turn, before the customer has seen anything.
+    call("confirm_booking", { bookingId: "00000000-0000-4000-8000-000000000000" }),
+    say("I have booked you in."),
+  );
+  const job = await t.seedInbound("b4", "Haircut tomorrow at 3pm", from);
+  await handleInbound(setup(model).deps, job);
+
+  const [held] = await t.db
+    .select()
+    .from(bookings)
+    .where(eq(bookings.conversationId, job.conversationId));
+  assert.equal(held!.status, "pending");
+  // Try again with the real id: the customer still has not answered anything after a summary.
+  const retry = script(call("confirm_booking", { bookingId: held!.id }), say("ok"));
+  await handleInbound(setup(retry).deps, await t.seedInbound("b4b", "hmm ok", from));
+  const [still] = await t.db.select().from(bookings).where(eq(bookings.id, held!.id));
+  assert.equal(still!.status, "pending");
+  assert.ok(JSON.stringify(retry.doGenerateCalls[1]!.prompt).includes("explicit yes"));
 });
 
 test("a second customer asking for the same time is told it is gone and nothing is double booked", async () => {

@@ -4,10 +4,13 @@
  * the same for every model.
  */
 
-const NUMBER = String.raw`(\d[\d,]*(?:\.\d{1,2})?)`;
-// "Rs 450", "Rs. 1,060", "PKR 2500" and "450 rupees", "450 rupay", "450 روپے".
+// A number: "450", "2500", "1,060" or "450.50". Commas only count between groups of three digits,
+// so the comma in "at 10:00, Rs 800" is punctuation and never part of "00".
+const NUMBER = String.raw`((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)`;
+// "Rs 450", "Rs. 1,060", "PKR 2500" and "450 rupees", "450 rupay", "450 روپے". In the second form
+// the number may not begin in the middle of another ("10:00 Rs 800" is a time, then Rs 800).
 const AMOUNT = new RegExp(
-  String.raw`(?:\brs\.?|\bpkr|₨)\s*${NUMBER}|${NUMBER}\s*(?:\brs\b|rupees?\b|rupay\b|rupaye\b|\bpkr\b|روپے|روپیہ)`,
+  String.raw`(?:\brs\.?|\bpkr|₨)\s*${NUMBER}|(?<![\d:.,])${NUMBER}\s*(?:\brs\b|rupees?\b|rupay\b|rupaye\b|\bpkr\b|روپے|روپیہ)`,
   "giu",
 );
 

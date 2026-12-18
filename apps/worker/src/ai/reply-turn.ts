@@ -13,6 +13,7 @@ import {
   evaluateTurnLimits,
   getClientProfile,
   getConversationSnapshot,
+  listHeldForChat,
   listKnowledge,
   lockPendingForCommit,
   queueOutboundMessage,
@@ -167,6 +168,14 @@ export async function runAndCommitTurn(deps: TurnDeps, turn: ReadyTurn): Promise
   const pricing = deps.ai.pricing ?? DEFAULT_PRICING;
 
   const hours = await loadBusinessHours(db, client, now);
+  // Bookings held for this customer, so the model knows a "yes" now means confirm_booking.
+  const heldBookings = offersBookings(turn.knowledge)
+    ? (await withTenant(db, clientId, (tx) => listHeldForChat(tx, conversationId))).map((b) => ({
+        id: b.id,
+        serviceName: b.serviceName,
+        startsAt: b.startsAt,
+      }))
+    : [];
   const prompt = buildPrompt({
     client,
     knowledge: turn.knowledge,
@@ -180,6 +189,7 @@ export async function runAndCommitTurn(deps: TurnDeps, turn: ReadyTurn): Promise
     openStatus: hours.openStatus ?? undefined,
     afterHoursMode: hours.afterHoursMode,
     voiceTurn: turn.snapshot.history.at(-1)?.viaVoice === true,
+    heldBookings,
   });
 
   const flags = { handedOff: false };
@@ -208,6 +218,7 @@ export async function runAndCommitTurn(deps: TurnDeps, turn: ReadyTurn): Promise
             currency: client.currency,
             timeZone: client.timezone,
             now: deps.now,
+            presentation,
           }),
           { ...target, log, onHandoff },
         )

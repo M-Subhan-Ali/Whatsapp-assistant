@@ -369,3 +369,24 @@ export const ownerNotifications = pgTable(
     index("owner_notifications_due_idx").on(t.status, t.nextAttemptAt),
   ],
 );
+
+// A reminder sent to the customer shortly before a confirmed booking. One row per booking (the
+// unique key), so a reminder is never sent twice; the worker sends due rows and records the result.
+export const bookingReminders = pgTable(
+  "booking_reminders",
+  {
+    id: id(),
+    clientId: clientId(),
+    bookingId: uuid("booking_id")
+      .notNull()
+      .unique()
+      .references(() => bookings.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("pending"), // pending, sent, skipped, failed
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    detail: text("detail"), // how it was sent, why it was skipped, or the error
+    createdAt: createdAt(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+  },
+  (t) => [index("booking_reminders_due_idx").on(t.status, t.nextAttemptAt)],
+);

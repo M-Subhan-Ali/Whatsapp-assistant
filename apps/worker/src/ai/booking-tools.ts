@@ -7,6 +7,7 @@ import {
   findSlots,
   firstDayWithSlots,
   formatMoney,
+  isExplicitYes,
   localDate,
   parseWeeklyHours,
   zonedTime,
@@ -14,16 +15,21 @@ import {
   type WeeklyHours,
 } from "@app/core";
 import {
+  cancelBooking,
+  confirmBooking,
   createBooking,
   findHeldBooking,
   listBookableServices,
   listBusyRanges,
+  listCustomerBookings,
   listKnowledge,
   withTenant,
   type BookableService,
+  type BookingDetails,
   type Db,
   type Tx,
 } from "@app/db";
+import type { PresentationHolder } from "./presentation.ts";
 
 export type BookingToolsContext = {
   db: Db;
@@ -32,6 +38,8 @@ export type BookingToolsContext = {
   currency: string;
   timeZone: string;
   now: () => Date;
+  /** Where tools record that the reply should carry Confirm buttons. */
+  presentation?: PresentationHolder;
 };
 
 /** Something the model can fix by asking differently or choosing another time. */
@@ -125,25 +133,48 @@ export function createBookingTools(ctx: BookingToolsContext) {
     };
   }
 
-  /** What the model is told about a booking, however it came about. */
-  const booked = (
+  /** A booking as the model should repeat it to the customer. */
+  const describe = (b: BookingDetails) => ({
+    bookingId: b.id,
+    service: b.serviceName ?? "Booking",
+    date: localDate(b.startsAt, ctx.timeZone),
+    day: dayLabel(localDate(b.startsAt, ctx.timeZone)),
+    startsAt: clockTime(b.startsAt, ctx.timeZone),
+    endsAt: clockTime(b.endsAt, ctx.timeZone),
+  });
+
+  /**
+   * What the model is told after create_booking. A new booking is only a HOLD until the customer
+   * says yes; the reply is sent with Confirm / Change time / Cancel buttons.
+   */
+  const holdReply = (
     service: BookableService,
-    date: string,
     start: Date,
     end: Date,
     bookingId: string,
+    status: "pending" | "confirmed" | "cancelled" | "done",
     alreadyBookedBefore: boolean,
-  ) => ({
-    booked: true as const,
-    bookingId,
-    alreadyBookedBefore,
-    service: service.name,
-    date,
-    day: dayLabel(date),
-    startsAt: clockTime(start, ctx.timeZone),
-    endsAt: clockTime(end, ctx.timeZone),
-    price: service.priceMinor == null ? null : formatMoney(service.priceMinor, ctx.currency),
-  });
+  ) => {
+    const confirmed = status === "confirmed";
+    if (!confirmed) ctx.presentation?.set({ kind: "confirm", subject: "booking" });
+    return {
+      held: !confirmed,
+      status: confirmed ? ("confirmed" as const) : ("held_waiting_for_customer_yes" as const),
+      alreadyBookedBefore,
+      ...describe({
+        id: bookingId,
+        status,
+        startsAt: start,
+        endsAt: end,
+        serviceName: service.name,
+        notes: null,
+      }),
+      price: service.priceMinor == null ? null : formatMoney(service.priceMinor, ctx.currency),
+      instruction: confirmed
+        ? "This booking is already confirmed. Tell the customer the service, the day and the time."
+        : "The time is only HELD, not booked yet. In one short message give the customer the service, the day, the time and the price, and ask them to confirm; the reply is sent with Confirm buttons, so do not ask them to type yes. Call confirm_booking only after they answer with an explicit yes.",
+    };
+  };
 
   const shownTimes = (times: string[]) => ({
     times: times.slice(0, MAX_TIMES_SHOWN),
@@ -213,7 +244,7 @@ export function createBookingTools(ctx: BookingToolsContext) {
 
     create_booking: tool({
       description:
-        "Book a service at a time returned by check_slots. Only call it after the customer has chosen one specific time and clearly wants it. It re-checks that the time is still free. Then tell the customer the service, the day and the time.",
+        "Hold a time for a service, at a time returned by check_slots. Only call it after the customer has chosen one specific time and clearly wants it. It re-checks that the time is still free. The booking is NOT final: it is held for 30 minutes until the customer confirms (see the result's instruction, then confirm_booking).",
       inputSchema: z.object({
         serviceId: z.string().uuid(),
         date: z.string().regex(DATE).describe("YYYY-MM-DD, as given to check_slots"),
@@ -239,7 +270,9 @@ export function createBookingTools(ctx: BookingToolsContext) {
               serviceId: service.id,
               startsAt: zonedTime(date, h * 60 + m, ctx.timeZone),
             });
-            if (held) return booked(service, date, held.startsAt, held.endsAt, held.id, true);
+            if (held) {
+              return holdReply(service, held.startsAt, held.endsAt, held.id, held.status, true);
+            }
 
             const base = await queryFor(tx, hours, service, date, 1);
             // The same rules as check_slots decide: a time that is not on its list cannot be booked.
@@ -260,16 +293,80 @@ export function createBookingTools(ctx: BookingToolsContext) {
                 result.error === "slot_taken" ? TAKEN : "This chat could not be found.",
               );
             }
-            return booked(
+            return holdReply(
               service,
-              date,
               slot.start,
               slot.end,
               result.bookingId,
+              result.status,
               result.alreadyBooked,
             );
           }),
         ),
+    }),
+
+    confirm_booking: tool({
+      description:
+        "Confirm a held booking. Only call it after the customer's LATEST message is an explicit yes to the booking summary, typed or by tapping Confirm (a voice note does not count). It refuses otherwise and says why. Then tell the customer the booking is confirmed, with the service, the day and the time.",
+      inputSchema: z.object({
+        bookingId: z.string().uuid().describe("The bookingId from create_booking or my_bookings"),
+      }),
+      execute: ({ bookingId }) =>
+        guarded(async () => {
+          const result = await inTenant((tx) =>
+            confirmBooking(tx, {
+              conversationId: ctx.conversationId,
+              bookingId,
+              isYes: isExplicitYes,
+            }),
+          );
+          if (!result.ok) throw new BookingToolError(result.error);
+          return {
+            confirmed: true,
+            alreadyConfirmed: result.already,
+            ...describe(result.booking),
+            instruction:
+              "Tell the customer the booking is confirmed: the service, the day and the time. Do not ask them to confirm again.",
+          };
+        }),
+    }),
+
+    my_bookings: tool({
+      description:
+        "List this customer's upcoming bookings (held and confirmed) with their bookingIds. Use it when they ask about their booking, or want to cancel or change one.",
+      inputSchema: z.object({}),
+      execute: () =>
+        guarded(async () => {
+          const mine = await inTenant((tx) =>
+            listCustomerBookings(tx, { conversationId: ctx.conversationId, now: ctx.now() }),
+          );
+          return {
+            bookings: mine.map((b) => ({
+              ...describe(b),
+              status: b.status === "confirmed" ? "confirmed" : "held_waiting_for_customer_yes",
+            })),
+          };
+        }),
+    }),
+
+    cancel_booking: tool({
+      description:
+        "Cancel one of this customer's bookings, held or confirmed, that has not started. Use the bookingId from my_bookings. Only when the customer clearly asks to cancel or move it. Then tell them it is cancelled.",
+      inputSchema: z.object({ bookingId: z.string().uuid() }),
+      execute: ({ bookingId }) =>
+        guarded(async () => {
+          const result = await inTenant((tx) =>
+            cancelBooking(tx, { conversationId: ctx.conversationId, bookingId, now: ctx.now() }),
+          );
+          if (!result.ok) throw new BookingToolError(result.error);
+          return {
+            cancelled: true,
+            alreadyCancelled: result.already,
+            ...describe(result.booking),
+            instruction:
+              "Tell the customer the booking is cancelled, with the service, the day and the time.",
+          };
+        }),
     }),
   };
 }
