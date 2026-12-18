@@ -11,7 +11,13 @@ import {
   phoneNumbers,
 } from "./schema.ts";
 import { withTenant } from "./tenant.ts";
-import { createBooking, listBusyRanges, type NewBooking } from "./bookings.ts";
+import {
+  NO_OVERLAP_CONSTRAINT,
+  createBooking,
+  isOverlapViolation,
+  listBusyRanges,
+  type NewBooking,
+} from "./bookings.ts";
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is required (run pnpm db:up and db:migrate)");
@@ -143,7 +149,6 @@ test("a cancelled booking frees its time", async () => {
     request({ conversationId: chatA2, startsAt: t("09:15"), endsAt: t("09:45") }),
   );
   assert.ok(res.ok);
-  await db.update(bookings).set({ status: "pending" }).where(eq(bookings.id, row!.id));
 });
 
 test("busy ranges list only live bookings that touch the window", async () => {
@@ -228,4 +233,142 @@ test("an unknown chat cannot make a booking", async () => {
     }),
   );
   assert.deepEqual(res, { ok: false, error: "conversation_not_found" });
+});
+
+// ---------------------------------------------------------------- the database rule itself
+// These write straight to the table, skipping createBooking's own checks and lock, to show the
+// database refuses a double booking even if the code were wrong or bypassed.
+
+const DAY2 = (hhmm: string) => new Date(`2026-12-15T${hhmm}:00Z`);
+let rawCustomer: string;
+
+async function rawInsert(
+  clientId: string,
+  startsAt: Date,
+  endsAt: Date,
+  blockedUntil = endsAt,
+  status: "pending" | "confirmed" | "cancelled" | "done" = "pending",
+) {
+  return db
+    .insert(bookings)
+    .values({ clientId, customerId: rawCustomer, startsAt, endsAt, blockedUntil, status })
+    .returning({ id: bookings.id });
+}
+
+test("the database itself refuses two live bookings that overlap", async () => {
+  const [conv] = await db.select().from(conversations).where(eq(conversations.id, chatA));
+  rawCustomer = conv!.customerId;
+  await rawInsert(a, DAY2("09:00"), DAY2("10:00"), DAY2("10:15"));
+
+  for (const [from, to] of [
+    ["09:00", "10:00"], // identical
+    ["09:30", "10:30"], // overlaps the end
+    ["08:30", "09:30"], // overlaps the start
+    ["09:15", "09:45"], // inside
+    ["10:05", "10:10"], // inside the gap after it
+  ] as const) {
+    await assert.rejects(rawInsert(a, DAY2(from), DAY2(to)), (err: unknown) => {
+      assert.equal(isOverlapViolation(err), true, `${from}-${to}`);
+      const cause = (err as { cause?: { code?: string; constraint_name?: string } }).cause;
+      assert.equal(cause?.code, "23P01");
+      assert.equal(cause?.constraint_name, NO_OVERLAP_CONSTRAINT);
+      return true;
+    });
+  }
+});
+
+test("touching is allowed: a booking may end as another starts, or start as a gap ends", async () => {
+  await rawInsert(a, DAY2("08:00"), DAY2("09:00")); // ends exactly when the 09:00 one starts
+  await rawInsert(a, DAY2("10:15"), DAY2("11:00")); // starts exactly when its gap ends
+  const live = await db.select().from(bookings).where(eq(bookings.clientId, a));
+  assert.ok(live.length >= 3);
+});
+
+test("cancelled and done bookings hold no time, but pending and confirmed ones do", async () => {
+  await rawInsert(a, DAY2("14:00"), DAY2("15:00"), DAY2("15:00"), "cancelled");
+  await rawInsert(a, DAY2("14:00"), DAY2("15:00"), DAY2("15:00"), "done");
+  await rawInsert(a, DAY2("14:00"), DAY2("15:00"), DAY2("15:00"), "confirmed");
+  await assert.rejects(rawInsert(a, DAY2("14:30"), DAY2("15:30")), isOverlapViolation);
+  await assert.rejects(
+    rawInsert(a, DAY2("14:30"), DAY2("15:30"), DAY2("15:30"), "confirmed"),
+    isOverlapViolation,
+  );
+});
+
+test("a cancelled booking cannot be brought back if its time has since been taken", async () => {
+  const [gone] = await rawInsert(a, DAY2("16:00"), DAY2("17:00"), DAY2("17:00"), "cancelled");
+  await rawInsert(a, DAY2("16:00"), DAY2("17:00")); // someone else now has that time
+  await assert.rejects(
+    db.update(bookings).set({ status: "pending" }).where(eq(bookings.id, gone!.id)),
+    isOverlapViolation,
+  );
+});
+
+test("another business may hold the very same time", async () => {
+  const [conv] = await db.select().from(conversations).where(eq(conversations.id, chatB));
+  const before = rawCustomer;
+  rawCustomer = conv!.customerId;
+  try {
+    await rawInsert(b, DAY2("09:00"), DAY2("10:00"), DAY2("10:15"));
+  } finally {
+    rawCustomer = before;
+  }
+});
+
+test("with no lock and no check at all, six simultaneous inserts of one time leave exactly one", async () => {
+  const attempts = await Promise.allSettled(
+    Array.from({ length: 6 }, () => rawInsert(a, DAY2("19:00"), DAY2("20:00"), DAY2("20:15"))),
+  );
+  assert.equal(attempts.filter((r) => r.status === "fulfilled").length, 1);
+  for (const r of attempts) {
+    if (r.status === "rejected") assert.equal(isOverlapViolation(r.reason), true);
+  }
+});
+
+test("if the database refuses at the last moment, createBooking answers slot_taken and stays usable", async () => {
+  // Another transaction has inserted the same time but not yet committed, so createBooking's own
+  // check cannot see it. Its insert waits, then the database refuses it once the other commits.
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const holder = db.transaction(async (tx) => {
+    await tx.insert(bookings).values({
+      clientId: a,
+      customerId: rawCustomer,
+      startsAt: DAY2("21:00"),
+      endsAt: DAY2("22:00"),
+      blockedUntil: DAY2("22:00"),
+    });
+    await gate;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+
+  const attempt = withTenant(db, a, async (tx) => {
+    const result = await createBooking(
+      tx,
+      request({ conversationId: chatA2, startsAt: DAY2("21:00"), endsAt: DAY2("22:00") }),
+    );
+    // The transaction is still fine after the refusal: it can run another query.
+    const stillWorks = await listBusyRanges(tx, { from: DAY2("00:00"), to: DAY2("23:59") });
+    return { result, stillWorks: Array.isArray(stillWorks) };
+  });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  release();
+  await holder;
+
+  const { result, stillWorks } = await attempt;
+  assert.deepEqual(result, { ok: false, error: "slot_taken" });
+  assert.equal(stillWorks, true);
+});
+
+test("ordinary errors are not mistaken for a double booking", () => {
+  assert.equal(isOverlapViolation(new Error("boom")), false);
+  assert.equal(isOverlapViolation(null), false);
+  assert.equal(
+    isOverlapViolation({ cause: { code: "23514", constraint_name: "bookings_span_chk" } }),
+    false,
+  );
+  assert.equal(
+    isOverlapViolation({ cause: { code: "23P01", constraint_name: "other_rule" } }),
+    false,
+  );
 });

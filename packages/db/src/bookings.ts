@@ -12,6 +12,20 @@ import { bookings, conversations } from "./schema.ts";
 /** The statuses that hold a time on the calendar. */
 export const HOLDING_STATUSES = ["pending", "confirmed"] as const;
 
+/** The database rule that no two live bookings of a business may overlap (see migration 0012). */
+export const NO_OVERLAP_CONSTRAINT = "bookings_no_overlap";
+
+/**
+ * Did the database refuse a write because it would double-book a time? Drizzle wraps the
+ * Postgres error, so the original is one level down ("23P01" is an exclusion violation).
+ */
+export function isOverlapViolation(error: unknown): boolean {
+  const cause = (error as { cause?: { code?: string; constraint_name?: string } } | null)?.cause;
+  const direct = error as { code?: string; constraint_name?: string } | null;
+  const found = cause?.code ? cause : direct;
+  return found?.code === "23P01" && found.constraint_name === NO_OVERLAP_CONSTRAINT;
+}
+
 export type BusySpan = { start: Date; end: Date };
 
 /** Time already taken that touches the window from `from` to `to`, for finding free slots. */
@@ -104,18 +118,29 @@ export async function createBooking(tx: Tx, input: NewBooking): Promise<CreateBo
     .limit(1);
   if (clash) return { ok: false, error: "slot_taken" };
 
-  const [row] = await tx
-    .insert(bookings)
-    .values({
-      clientId: input.clientId,
-      customerId: conversation.customerId,
-      conversationId: input.conversationId,
-      serviceId: input.serviceId,
-      startsAt: input.startsAt,
-      endsAt: input.endsAt,
-      blockedUntil: input.blockedUntil,
-      notes: input.notes?.slice(0, 500) ?? null,
-    })
-    .returning({ id: bookings.id });
-  return { ok: true, bookingId: row!.id, alreadyBooked: false };
+  // The checks above and the lock make a clash unlikely; the database rule is the last word.
+  // The insert runs in a savepoint, so a refusal rolls back only itself and the caller's
+  // transaction stays usable.
+  try {
+    const row = await tx.transaction(async (savepoint) => {
+      const [created] = await savepoint
+        .insert(bookings)
+        .values({
+          clientId: input.clientId,
+          customerId: conversation.customerId,
+          conversationId: input.conversationId,
+          serviceId: input.serviceId,
+          startsAt: input.startsAt,
+          endsAt: input.endsAt,
+          blockedUntil: input.blockedUntil,
+          notes: input.notes?.slice(0, 500) ?? null,
+        })
+        .returning({ id: bookings.id });
+      return created!;
+    });
+    return { ok: true, bookingId: row.id, alreadyBooked: false };
+  } catch (error) {
+    if (isOverlapViolation(error)) return { ok: false, error: "slot_taken" };
+    throw error;
+  }
 }
