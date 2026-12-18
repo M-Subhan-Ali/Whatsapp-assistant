@@ -505,7 +505,7 @@ test("a wrong current password, a mismatch or a weak password changes nothing", 
     ],
     [{ current: PASSWORD, next: "my-new-long-password", again: "something-different" }, "mismatch"],
     [{ current: PASSWORD, next: "short", again: "short" }, "weak"],
-    [{}, "mismatch"],
+    [{}, "weak"], // two empty fields match, but an empty password is too weak
   ];
   for (const [form, code] of cases) {
     assert.equal(
