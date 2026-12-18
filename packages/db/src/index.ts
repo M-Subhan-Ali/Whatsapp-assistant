@@ -29,3 +29,4 @@ export * from "./knowledge-admin.ts";
 export * from "./settings-admin.ts";
 export * from "./change-marker.ts";
 export * from "./owner-notifications.ts";
+export * from "./results.ts";

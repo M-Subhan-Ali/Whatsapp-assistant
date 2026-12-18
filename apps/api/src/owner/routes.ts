@@ -24,6 +24,7 @@ import {
   getChangeMarker,
   getClientProfile,
   getHours,
+  getResults,
   getItem,
   getTodaySummary,
   listChats,
@@ -52,6 +53,7 @@ import {
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { LIVE_SCRIPT } from "./live.ts";
+import { parseRange, resultsBody } from "./results.ts";
 import { checkCurrentPassword, login, logout, staffForToken, type AuthDeps } from "./auth.ts";
 import {
   requireCan,
@@ -437,6 +439,26 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     Object.fromEntries(
       Object.entries(form).filter((e): e is [string, string] => typeof e[1] === "string"),
     );
+
+  app.get("/results", requireStaff(deps), requireCan("view_results"), async (c) => {
+    const staff = c.get("staff");
+    const days = parseRange(c.req.query("range"));
+    const now = clockNow();
+    const { client, results } = await withTenant(deps.db, staff.clientId, async (tx) => {
+      const client = await getClientProfile(tx, staff.clientId);
+      const results = await getResults(tx, { timeZone: client.timezone, now, days });
+      return { client, results };
+    });
+    return c.html(
+      layout({
+        title: "Results",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/results",
+        body: resultsBody(results, { currency: client.currency }),
+      }),
+    );
+  });
 
   app.get("/menu", requireStaff(deps), requireCan("toggle_availability"), async (c) => {
     const staff = c.get("staff");
