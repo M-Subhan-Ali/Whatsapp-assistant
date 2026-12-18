@@ -87,6 +87,7 @@ export const NAV: NavItem[] = [
   { href: "/owner/orders", label: "Orders", needs: "view_orders" },
   { href: "/owner/chats", label: "Chats", needs: "view_conversations" },
   { href: "/owner/handoffs", label: "Handoffs", needs: "resolve_handoff" },
+  { href: "/owner/results", label: "Results", needs: "view_results" },
   { href: "/owner/menu", label: "Menu", needs: "toggle_availability" },
   { href: "/owner/settings", label: "Settings", needs: "edit_settings" },
 ];
