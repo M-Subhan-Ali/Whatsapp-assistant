@@ -908,6 +908,7 @@ function rawValues(form: Record<string, string>): ItemFormValues {
     description: form.description ?? "",
     price: form.price ?? "",
     duration: form.duration ?? "",
+    buffer: form.buffer ?? "",
     aliases: form.aliases ?? "",
     available: form.available === "on" || form.available === "true",
   };

@@ -16,6 +16,7 @@ export type ItemInput = {
   description: string | null;
   priceMinor: number | null;
   durationMinutes: number | null;
+  bufferMinutes: number;
   available: boolean;
   /** Customer nicknames. Other data already stored on the entry (such as a category) is kept. */
   data: { aliases?: string[] };
@@ -61,6 +62,7 @@ export async function createItem(
       description: input.description,
       priceMinor: input.priceMinor,
       durationMinutes: input.durationMinutes,
+      bufferMinutes: input.bufferMinutes,
       available: input.available,
       data: input.data.aliases?.length ? { aliases: input.data.aliases } : {},
     })
@@ -95,6 +97,7 @@ export async function updateItem(tx: Tx, id: string, input: ItemInput): Promise<
       description: input.description,
       priceMinor: input.priceMinor,
       durationMinutes: input.durationMinutes,
+      bufferMinutes: input.bufferMinutes,
       available: input.available,
       data,
       updatedAt: sql`now()`,

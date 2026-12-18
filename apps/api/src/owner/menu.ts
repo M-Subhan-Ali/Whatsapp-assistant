@@ -85,7 +85,7 @@ function itemRow(item: KnowledgeRow, p: MenuPage) {
           ? html`<div class="muted small">Also called: ${aliases.map(String).join(", ")}</div>`
           : ""
       }
-      ${item.durationMinutes ? html`<div class="muted small">${item.durationMinutes} min</div>` : ""}
+      ${item.durationMinutes ? html`<div class="muted small">${lengthText(item)}</div>` : ""}
     </div>
     <div class="row-actions">
       ${
@@ -201,6 +201,7 @@ export type ItemFormValues = {
   description: string;
   price: string;
   duration: string;
+  buffer: string;
   aliases: string;
   available: boolean;
 };
@@ -210,6 +211,7 @@ export const emptyItemForm = (): ItemFormValues => ({
   description: "",
   price: "",
   duration: "",
+  buffer: "",
   aliases: "",
   available: true,
 });
@@ -222,6 +224,7 @@ export function formValuesFor(item: KnowledgeRow): ItemFormValues {
     description: item.description ?? "",
     price: minorToInput(item.priceMinor),
     duration: item.durationMinutes ? String(item.durationMinutes) : "",
+    buffer: item.bufferMinutes > 0 ? String(item.bufferMinutes) : "",
     aliases: aliases.map(String).join(", "),
     available: item.available,
   };
@@ -289,6 +292,17 @@ export function itemFormBody(p: ItemFormPage) {
               inputmode: "numeric",
               maxlength: 3,
             })
+          : ""
+      }
+      ${
+        p.kind === "service"
+          ? field(
+              "Gap kept free after each booking (minutes, optional)",
+              "buffer",
+              p.values.buffer,
+              p.errors.buffer,
+              { inputmode: "numeric", maxlength: 3 },
+            )
           : ""
       }
       ${field(
@@ -390,4 +404,10 @@ export function hoursFormBody(p: HoursFormPage) {
       )}
       <p><button type="submit">Save opening hours</button></p>
     </form>`;
+}
+
+/** "45 min", or "45 min + 10 min gap after" when time is kept free after each booking. */
+function lengthText(item: { durationMinutes: number | null; bufferMinutes: number }): string {
+  const gap = item.bufferMinutes > 0 ? ` + ${item.bufferMinutes} min gap after` : "";
+  return `${item.durationMinutes} min${gap}`;
 }

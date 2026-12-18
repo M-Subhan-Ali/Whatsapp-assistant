@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -158,12 +159,17 @@ export const knowledgeItems = pgTable(
     description: text("description"),
     priceMinor: integer("price_minor"),
     durationMinutes: integer("duration_minutes"), // services
+    // Services: free time kept after each booking (cleaning, travel) before the next can start.
+    bufferMinutes: integer("buffer_minutes").notNull().default(0),
     available: boolean("available").notNull().default(true),
     data: jsonb("data").notNull().default({}),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
-  (t) => [index("knowledge_items_client_kind_idx").on(t.clientId, t.kind)],
+  (t) => [
+    index("knowledge_items_client_kind_idx").on(t.clientId, t.kind),
+    check("knowledge_items_buffer_chk", sql`${t.bufferMinutes} between 0 and 240`),
+  ],
 );
 
 export const customers = pgTable(

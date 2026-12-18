@@ -52,6 +52,7 @@ const biryani: ItemInput = {
   description: "Single plate",
   priceMinor: 45000,
   durationMinutes: null,
+  bufferMinutes: 0,
   available: true,
   data: { aliases: ["biryani", "murghi biryani"] },
 };

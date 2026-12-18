@@ -61,6 +61,7 @@ async function seed(
       description: o.description ?? null,
       priceMinor: o.priceMinor ?? null,
       durationMinutes: o.durationMinutes ?? null,
+      bufferMinutes: 0,
       available: o.available ?? true,
       data: o.aliases ? { aliases: o.aliases } : {},
     }),
@@ -625,6 +626,64 @@ test("customer-facing text has control characters stripped when saved", async ()
     await tenant(shop, (tx) => listKnowledge(tx, { kind: "faq", includeUnavailable: true }))
   ).find((i) => i.name === "Wifi?");
   assert.equal(faq?.description, "Yes, free.");
+});
+
+test("a service can keep a gap after each booking, and the list and edit form show it", async () => {
+  const token = await login("owner");
+  const created = await post(
+    "/owner/menu/new?kind=service",
+    { name: "Deep tissue massage", duration: "60", buffer: "15", price: "3000", available: "on" },
+    token,
+  );
+  assert.equal(created.status, 303);
+  const saved = (
+    await tenant(shop, (tx) => listKnowledge(tx, { kind: "service", includeUnavailable: true }))
+  ).find((i) => i.name === "Deep tissue massage")!;
+  assert.equal(saved.durationMinutes, 60);
+  assert.equal(saved.bufferMinutes, 15);
+
+  const list = await (await get("/owner/menu?kind=service", token)).text();
+  assert.match(list, /60 min \+ 15 min gap after/);
+
+  const edit = await (await get(`/owner/menu/${saved.id}/edit`, token)).text();
+  assert.match(edit, /name="buffer"[^>]*value="15"|value="15"[^>]*name="buffer"/);
+
+  // Changing it to nothing clears it.
+  await post(
+    `/owner/menu/${saved.id}/edit`,
+    { name: "Deep tissue massage", duration: "60", buffer: "", price: "3000", available: "on" },
+    token,
+  );
+  assert.equal((await tenant(shop, (tx) => getItem(tx, saved.id)))!.bufferMinutes, 0);
+});
+
+test("a gap that is not a number of minutes is refused and what was typed is kept", async () => {
+  const token = await login("owner");
+  for (const bad of ["abc", "241", "-5"]) {
+    const res = await post(
+      "/owner/menu/new?kind=service",
+      { name: "Bad gap", duration: "30", buffer: bad, available: "on" },
+      token,
+    );
+    assert.equal(res.status, 422, bad);
+    const page = await res.text();
+    assert.match(page, /Enter minutes from 0 to 240/);
+    assert.match(page, /value="Bad gap"/);
+  }
+  const names = (
+    await tenant(shop, (tx) => listKnowledge(tx, { kind: "service", includeUnavailable: true }))
+  ).map((i) => i.name);
+  assert.ok(!names.includes("Bad gap"));
+});
+
+test("only the service form asks for a gap", async () => {
+  const token = await login("owner");
+  for (const kind of ["menu_item", "faq", "policy"]) {
+    const page = await (await get(`/owner/menu/new?kind=${kind}`, token)).text();
+    assert.ok(!page.includes('name="buffer"'), kind);
+  }
+  const service = await (await get("/owner/menu/new?kind=service", token)).text();
+  assert.ok(service.includes('name="buffer"'));
 });
 
 test("nothing in these tests left stray rows for the other business", async () => {

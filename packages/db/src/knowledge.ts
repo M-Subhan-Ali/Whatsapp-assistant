@@ -11,6 +11,8 @@ export type KnowledgeInput = {
   /** Integer minor units (paisa), never floats. */
   priceMinor?: number;
   durationMinutes?: number;
+  /** Services: minutes kept free after each booking. Defaults to none. */
+  bufferMinutes?: number;
   available?: boolean;
   data?: Record<string, unknown>;
 };
@@ -57,6 +59,7 @@ export async function importKnowledge(
       description: item.description ?? null,
       priceMinor: item.priceMinor ?? null,
       durationMinutes: item.durationMinutes ?? null,
+      bufferMinutes: item.bufferMinutes ?? 0,
       available: item.available ?? true,
       data: item.data ?? {},
     };
