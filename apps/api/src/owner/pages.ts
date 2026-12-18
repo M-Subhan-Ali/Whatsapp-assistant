@@ -91,7 +91,14 @@ export const NAV: NavItem[] = [
   { href: "/owner/settings", label: "Settings", needs: "edit_settings" },
 ];
 
-type Page = { title: string; role: Role; email: string; current: string; body: unknown };
+type Page = {
+  title: string;
+  role: Role;
+  email: string;
+  current: string;
+  body: unknown;
+  live?: string;
+};
 
 export function layout(page: Page) {
   const links = NAV.filter((n) => can(page.role, n.needs));
@@ -102,6 +109,7 @@ export function layout(page: Page) {
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
         <title>${page.title}</title>
+        ${page.live ? html`<script src="/owner/live.js" defer></script>` : ""}
         <style>
           ${STYLES}
         </style>
@@ -126,7 +134,11 @@ export function layout(page: Page) {
             </form>
           </span>
         </header>
-        <main>${page.body}</main>
+        ${
+          page.live === undefined
+            ? html`<main>${page.body}</main>`
+            : html`<main data-live="${page.live}">${page.body}</main>`
+        }
       </body>
     </html>`;
 }
