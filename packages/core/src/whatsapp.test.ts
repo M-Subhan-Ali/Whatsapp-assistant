@@ -40,6 +40,51 @@ test("cloud client posts the right request and returns the message id", async ()
   });
 });
 
+test("cloud client sends a template in Meta's format", async () => {
+  let body: unknown;
+  const client = new CloudApiWhatsAppClient({
+    accessToken: "tok",
+    fetchFn: async (_url, init) => {
+      body = JSON.parse(init.body as string);
+      return new Response(JSON.stringify({ messages: [{ id: "wamid.T" }] }), { status: 200 });
+    },
+  });
+  const res = await client.sendTemplate({
+    waPhoneNumberId: "111",
+    to: "92300",
+    name: "owner_new_order",
+    language: "ur",
+    params: ["Ali", "3", "Rs 1,200"],
+  });
+  assert.equal(res.waMessageId, "wamid.T");
+  assert.deepEqual(body, {
+    messaging_product: "whatsapp",
+    to: "92300",
+    type: "template",
+    template: {
+      name: "owner_new_order",
+      language: { code: "ur" },
+      components: [
+        {
+          type: "body",
+          parameters: [
+            { type: "text", text: "Ali" },
+            { type: "text", text: "3" },
+            { type: "text", text: "Rs 1,200" },
+          ],
+        },
+      ],
+    },
+  });
+});
+
+test("fake client records templates separately", async () => {
+  const fake = new FakeWhatsAppClient();
+  await fake.sendTemplate({ waPhoneNumberId: "1", to: "2", name: "n", language: "en", params: [] });
+  assert.equal(fake.sentTemplates.length, 1);
+  assert.equal(fake.sent.length, 0);
+});
+
 test("cloud client marks 5xx and 429 as retryable, 4xx as not", async () => {
   const make = (status: number) =>
     new CloudApiWhatsAppClient({

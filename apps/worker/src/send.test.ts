@@ -48,6 +48,9 @@ const failing = (status: number): WhatsAppClient => ({
   async sendInteractive(): Promise<SendResult> {
     throw new WhatsAppSendError(`fail ${status}`, status);
   },
+  async sendTemplate(): Promise<SendResult> {
+    throw new WhatsAppSendError(`fail ${status}`, status);
+  },
   async downloadMedia(): Promise<never> {
     throw new Error("not used");
   },
@@ -158,6 +161,9 @@ test("uses the decrypted per-number token when one is stored", async () => {
     async sendInteractive(): Promise<SendResult> {
       throw new Error("not used");
     },
+    async sendTemplate(): Promise<SendResult> {
+      throw new Error("not used");
+    },
     async downloadMedia(): Promise<never> {
       throw new Error("not used");
     },
@@ -205,6 +211,9 @@ test("a number with no stored token uses the client default", async () => {
     async sendInteractive(): Promise<SendResult> {
       throw new Error("not used");
     },
+    async sendTemplate(): Promise<SendResult> {
+      throw new Error("not used");
+    },
     async downloadMedia(): Promise<never> {
       throw new Error("not used");
     },
@@ -240,6 +249,9 @@ const buttonsFail = (status: number) => {
     },
     async sendInteractive(): Promise<SendResult> {
       throw new WhatsAppSendError(`buttons ${status}`, status);
+    },
+    async sendTemplate(): Promise<SendResult> {
+      throw new Error("not used");
     },
     async downloadMedia(): Promise<never> {
       throw new Error("not used");

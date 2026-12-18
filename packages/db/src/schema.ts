@@ -330,3 +330,26 @@ export const alerts = pgTable(
   },
   (t) => [index("alerts_client_kind_created_idx").on(t.clientId, t.kind, t.createdAt)],
 );
+
+// What the owner still has to be told on WhatsApp: one row per new order or handed-off chat.
+// The row is written in the same transaction as the order or handoff, so an alert is never
+// lost and never doubled (the unique key). The worker sends pending rows and records the result.
+export const ownerNotifications = pgTable(
+  "owner_notifications",
+  {
+    id: id(),
+    clientId: clientId(),
+    kind: text("kind").notNull(), // new_order, handoff
+    refId: uuid("ref_id").notNull(), // the order or handoff this is about
+    status: text("status").notNull().default("pending"), // pending, sent, skipped, failed
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+    detail: text("detail"), // how it was sent, why it was skipped, or the error
+    createdAt: createdAt(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+  },
+  (t) => [
+    unique("owner_notifications_kind_ref_uq").on(t.kind, t.refId),
+    index("owner_notifications_due_idx").on(t.status, t.nextAttemptAt),
+  ],
+);

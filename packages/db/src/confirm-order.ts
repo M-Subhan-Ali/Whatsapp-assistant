@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import type { Tx } from "./tenant.ts";
 import { conversations, knowledgeItems, messages, orderItems, orders } from "./schema.ts";
 import { nextState, type ConversationState } from "./conversation-state.ts";
+import { queueOwnerNotification } from "./owner-notifications.ts";
 import {
   OrderDraftError,
   summarizeDraft,
@@ -158,6 +159,7 @@ export async function confirmOrder(
     .update(conversations)
     .set({ state: confirmed, updatedAt: new Date() })
     .where(eq(conversations.id, conversationId));
+  await queueOwnerNotification(tx, { clientId: row.clientId, kind: "new_order", refId: order!.id });
 
   return { status: "confirmed", orderId: order!.id, summary, alreadyConfirmed: false };
 }
