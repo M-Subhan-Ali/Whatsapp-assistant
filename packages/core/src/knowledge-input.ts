@@ -15,6 +15,8 @@ export type ValidItem = {
   /** In paisa (rupees x 100). */
   priceMinor: number | null;
   durationMinutes: number | null;
+  /** Services: minutes kept free after each booking. 0 for everything else, and for no gap. */
+  bufferMinutes: number;
   available: boolean;
   /** Extra data stored with the item: customer nicknames for menu items and services. */
   data: { aliases?: string[] };
@@ -23,6 +25,8 @@ export type ValidItem = {
 export type Errors = Record<string, string>;
 
 const MAX_RUPEES = 1_000_000;
+/** The longest gap an owner can keep after a booking. The database enforces the same limit. */
+export const MAX_BUFFER_MINUTES = 240;
 const MAX_ALIASES = 10;
 const MAX_ALIAS_LENGTH = 40;
 
@@ -151,6 +155,18 @@ export function validateItemForm(
     else durationMinutes = minutes;
   }
 
+  // The gap kept free after a booking. Blank means none.
+  let bufferMinutes = 0;
+  if (kind === "service") {
+    const raw = (form.buffer ?? "").trim();
+    if (raw) {
+      const minutes = /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
+      if (!(minutes >= 0 && minutes <= MAX_BUFFER_MINUTES))
+        errors.buffer = `Enter minutes from 0 to ${MAX_BUFFER_MINUTES}, or leave it empty for no gap.`;
+      else bufferMinutes = minutes;
+    }
+  }
+
   const data: ValidItem["data"] = {};
   if (hasPrice) {
     const aliases = parseAliases(form.aliases);
@@ -168,6 +184,7 @@ export function validateItemForm(
       description: description || null,
       priceMinor,
       durationMinutes,
+      bufferMinutes,
       available: isChecked(form.available),
       data,
     },

@@ -1,0 +1,2 @@
+ALTER TABLE "knowledge_items" ADD COLUMN "buffer_minutes" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "knowledge_items" ADD CONSTRAINT "knowledge_items_buffer_chk" CHECK ("knowledge_items"."buffer_minutes" between 0 and 240);

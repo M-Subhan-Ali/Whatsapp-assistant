@@ -88,6 +88,7 @@ test("a menu item needs a name and a price, and takes nicknames", () => {
       description: "Single plate, with raita",
       priceMinor: 45000,
       durationMinutes: null,
+      bufferMinutes: 0,
       available: true,
       data: { aliases: ["biryani", "murghi biryani"] },
     });
@@ -124,6 +125,32 @@ test("a service needs a length in minutes, and its price is optional", () => {
   }
   const badPrice = validateItemForm("service", { name: "Haircut", duration: "30", price: "free" });
   assert.ok(!badPrice.ok && badPrice.errors.price);
+});
+
+test("a service can keep a gap after each booking, from none up to four hours", () => {
+  const book = (buffer?: string) =>
+    validateItemForm("service", { name: "Haircut", duration: "30", buffer });
+  const none = book(undefined);
+  assert.ok(none.ok && none.value.bufferMinutes === 0);
+  const blank = book("  ");
+  assert.ok(blank.ok && blank.value.bufferMinutes === 0);
+  const ten = book("10");
+  assert.ok(ten.ok && ten.value.bufferMinutes === 10);
+  const max = book("240");
+  assert.ok(max.ok && max.value.bufferMinutes === 240);
+  const zero = book("0");
+  assert.ok(zero.ok && zero.value.bufferMinutes === 0);
+  for (const bad of ["241", "-5", "abc", "10.5", "1000"]) {
+    const r = book(bad);
+    assert.ok(!r.ok && r.errors.buffer, JSON.stringify(bad));
+  }
+});
+
+test("only services have a gap; the field is ignored for menu items and FAQs", () => {
+  const item = validateItemForm("menu_item", { name: "Naan", price: "50", buffer: "30" });
+  assert.ok(item.ok && item.value.bufferMinutes === 0);
+  const faq = validateItemForm("faq", { name: "Q", description: "A", buffer: "abc" });
+  assert.ok(faq.ok && faq.value.bufferMinutes === 0);
 });
 
 test("FAQs and policies need an answer and carry no price or nicknames", () => {
