@@ -1,12 +1,21 @@
 import {
   describeWeeklyHours,
+  hashPassword,
+  hashSessionToken,
   isWithinServiceWindow,
+  parseAlertPrefs,
   parseWeeklyHours,
+  validateAlertForm,
+  validateBusinessForm,
   validateHoursForm,
   validateItemForm,
+  validateNewStaffForm,
+  validatePassword,
 } from "@app/core";
 import {
+  addStaff,
   changeOrderStatus,
+  changeStaffRole,
   countChats,
   createItem,
   countHandoffs,
@@ -20,12 +29,17 @@ import {
   listHandoffs,
   listKnowledge,
   listOrders,
+  listStaff,
+  removeStaff,
   resolveHandoff,
   resumeConversation,
+  saveAlertPreferences,
   saveHours,
   sendOwnerReply,
   setItemAvailable,
+  setStaffPassword,
   takeOverChat,
+  updateBusiness,
   updateItem,
   withTenant,
   type ChatFilter,
@@ -36,7 +50,7 @@ import {
 } from "@app/db";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { login, logout, staffForToken, type AuthDeps } from "./auth.ts";
+import { checkCurrentPassword, login, logout, staffForToken, type AuthDeps } from "./auth.ts";
 import {
   requireCan,
   requireStaff,
@@ -82,6 +96,15 @@ import {
   type MenuNoticeCode,
 } from "./menu.ts";
 import { layout, loginPage } from "./pages.ts";
+import {
+  accountBody,
+  isAccountNotice,
+  isSettingsNotice,
+  settingsBody,
+  type AccountNoticeCode,
+  type SettingsNoticeCode,
+  type SettingsRedo,
+} from "./settings.ts";
 import { todayBody } from "./today.ts";
 
 export type OwnerDeps = AuthDeps & {
@@ -612,6 +635,215 @@ export function createOwnerRoutes(deps: OwnerDeps) {
         : c.text("Not found", 404);
     }
     return backToMenu(c, kind, "updated");
+  });
+
+  // ---------------------------------------------------------------- settings (owner only)
+
+  const backToSettings = (c: Context, code: SettingsNoticeCode, anchor = "") =>
+    c.redirect(`/owner/settings?msg=${code}${anchor}`, 303);
+
+  /** Renders the Settings page, optionally with a form that failed and what was typed in it. */
+  const renderSettings = async (
+    c: Context<OwnerEnv>,
+    opts: { notice?: SettingsNoticeCode; redo?: SettingsRedo } = {},
+    status: 200 | 422 = 200,
+  ) => {
+    const staff = c.get("staff");
+    const { client, team } = await withTenant(deps.db, staff.clientId, async (tx) => ({
+      client: await getClientProfile(tx, staff.clientId),
+      team: await listStaff(tx),
+    }));
+    return c.html(
+      layout({
+        title: "Settings",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/settings",
+        body: settingsBody({
+          business: {
+            name: client.name,
+            timezone: client.timezone,
+            defaultLanguage: client.defaultLanguage,
+            currency: client.currency,
+          },
+          alerts: parseAlertPrefs(client.settings),
+          staff: team,
+          myStaffId: staff.staffId,
+          now: clockNow(),
+          notice: opts.notice,
+          redo: opts.redo,
+        }),
+      }),
+      status,
+    );
+  };
+
+  app.get("/settings", requireStaff(deps), requireCan("edit_settings"), (c) => {
+    const msg = c.req.query("msg");
+    return renderSettings(c, { notice: isSettingsNotice(msg) ? msg : undefined });
+  });
+
+  app.post("/settings/business", requireStaff(deps), requireCan("edit_settings"), async (c) => {
+    const staff = c.get("staff");
+    const form = textFields(await c.req.parseBody().catch(() => ({})));
+    const checked = validateBusinessForm(form);
+    if (!checked.ok) {
+      return renderSettings(
+        c,
+        { redo: { section: "business", values: form, errors: checked.errors } },
+        422,
+      );
+    }
+    await withTenant(deps.db, staff.clientId, (tx) =>
+      updateBusiness(tx, staff.clientId, checked.value),
+    );
+    return backToSettings(c, "business_saved");
+  });
+
+  app.post("/settings/alerts", requireStaff(deps), requireCan("edit_settings"), async (c) => {
+    const staff = c.get("staff");
+    const form = textFields(await c.req.parseBody().catch(() => ({})));
+    const checked = validateAlertForm(form);
+    if (!checked.ok) {
+      return renderSettings(
+        c,
+        { redo: { section: "alerts", values: form, errors: checked.errors } },
+        422,
+      );
+    }
+    await withTenant(deps.db, staff.clientId, (tx) =>
+      saveAlertPreferences(tx, staff.clientId, checked.value),
+    );
+    return backToSettings(c, "alerts_saved");
+  });
+
+  app.post("/settings/staff", requireStaff(deps), requireCan("manage_staff"), async (c) => {
+    const staff = c.get("staff");
+    const form = textFields(await c.req.parseBody().catch(() => ({})));
+    const checked = validateNewStaffForm(form);
+    const redo = (errors: Record<string, string>): SettingsRedo => ({
+      section: "staff",
+      // Never send a typed password back into the page.
+      values: { ...form, password: "" },
+      errors,
+    });
+    if (!checked.ok) return renderSettings(c, { redo: redo(checked.errors) }, 422);
+
+    const passwordHash = await hashPassword(checked.value.password);
+    const result = await withTenant(deps.db, staff.clientId, (tx) =>
+      addStaff(tx, staff.clientId, {
+        email: checked.value.email,
+        role: checked.value.role,
+        passwordHash,
+      }),
+    );
+    // The same wording whichever business holds the email, so this cannot be used to find out.
+    if (!result.ok) {
+      return renderSettings(c, { redo: redo({ email: "That email cannot be used." }) }, 422);
+    }
+    return backToSettings(c, "staff_added", "#staff");
+  });
+
+  app.post(
+    "/settings/staff/:id/role",
+    requireStaff(deps),
+    requireCan("manage_staff"),
+    async (c) => {
+      const staff = c.get("staff");
+      const id = c.req.param("id");
+      const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+      if (!UUID.test(id) || (form.role !== "owner" && form.role !== "staff")) {
+        return backToSettings(c, "not_found", "#staff");
+      }
+      const role = form.role;
+      const result = await withTenant(deps.db, staff.clientId, (tx) =>
+        changeStaffRole(tx, { id, role, actingStaffId: staff.staffId }),
+      );
+      return backToSettings(c, result.ok ? "role_changed" : result.error, "#staff");
+    },
+  );
+
+  app.post(
+    "/settings/staff/:id/remove",
+    requireStaff(deps),
+    requireCan("manage_staff"),
+    async (c) => {
+      const staff = c.get("staff");
+      const id = c.req.param("id");
+      if (!UUID.test(id)) return backToSettings(c, "not_found", "#staff");
+      const result = await withTenant(deps.db, staff.clientId, (tx) =>
+        removeStaff(tx, { id, actingStaffId: staff.staffId }),
+      );
+      return backToSettings(c, result.ok ? "staff_removed" : result.error, "#staff");
+    },
+  );
+
+  app.post(
+    "/settings/staff/:id/password",
+    requireStaff(deps),
+    requireCan("manage_staff"),
+    async (c) => {
+      const staff = c.get("staff");
+      const id = c.req.param("id");
+      const form = textFields(await c.req.parseBody().catch(() => ({})));
+      if (!UUID.test(id) || id === staff.staffId) return backToSettings(c, "not_found", "#staff");
+      if (validatePassword(form.password ?? ""))
+        return backToSettings(c, "weak_password", "#staff");
+
+      const passwordHash = await hashPassword(form.password!);
+      const result = await withTenant(deps.db, staff.clientId, (tx) =>
+        setStaffPassword(tx, { id, passwordHash }),
+      );
+      return backToSettings(c, result.ok ? "password_reset" : "not_found", "#staff");
+    },
+  );
+
+  // ---------------------------------------------------------------- your own account (everyone)
+
+  const backToAccount = (c: Context, code: AccountNoticeCode) =>
+    c.redirect(`/owner/account?msg=${code}`, 303);
+
+  app.get("/account", requireStaff(deps), (c) => {
+    const staff = c.get("staff");
+    const msg = c.req.query("msg");
+    return c.html(
+      layout({
+        title: "Account",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/account",
+        body: accountBody({
+          email: staff.email,
+          role: staff.role,
+          notice: isAccountNotice(msg) ? msg : undefined,
+        }),
+      }),
+    );
+  });
+
+  app.post("/account/password", requireStaff(deps), async (c) => {
+    const staff = c.get("staff");
+    const form = textFields(await c.req.parseBody().catch(() => ({})));
+    const next = form.next ?? "";
+    if (next !== (form.again ?? "")) return backToAccount(c, "mismatch");
+    if (validatePassword(next)) return backToAccount(c, "weak");
+
+    const check = await checkCurrentPassword(deps, {
+      email: staff.email,
+      password: (form.current ?? "").slice(0, 128),
+    });
+    if (check !== "ok") return backToAccount(c, "wrong_current");
+
+    const passwordHash = await hashPassword(next);
+    // Other devices are logged out; this browser stays logged in.
+    await withTenant(deps.db, staff.clientId, (tx) =>
+      setStaffPassword(tx, {
+        id: staff.staffId,
+        passwordHash,
+        keepSessionHash: hashSessionToken(getCookie(c, SESSION_COOKIE) ?? ""),
+      }),
+    );
+    return backToAccount(c, "changed");
   });
 
   return app;

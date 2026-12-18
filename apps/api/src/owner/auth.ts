@@ -110,3 +110,33 @@ export async function staffForToken(
 export async function logout(deps: AuthDeps, token: string | undefined): Promise<void> {
   if (token) await deleteSession(deps.db, hashSessionToken(token));
 }
+
+/**
+ * Checks "your current password" for someone who is already logged in (before they change it).
+ * It shares the login lockout, so a stolen session cannot be used to guess the password quickly.
+ */
+export async function checkCurrentPassword(
+  deps: AuthDeps,
+  input: { email: string; password: string },
+): Promise<"ok" | "wrong" | "locked"> {
+  const now = (deps.now ?? (() => new Date()))();
+  const staff = await findStaffByEmail(deps.db, input.email);
+  if (!staff || !staff.passwordHash) {
+    await verifyAgainstNothing(input.password);
+    return "wrong";
+  }
+  if (staff.lockedUntil && staff.lockedUntil > now) {
+    await verifyPassword(input.password, staff.passwordHash);
+    return "locked";
+  }
+  if (await verifyPassword(input.password, staff.passwordHash)) {
+    await clearFailedLogins(deps.db, staff.id);
+    return "ok";
+  }
+  const result = await recordFailedLogin(deps.db, staff.id, {
+    maxFailures: deps.maxFailures ?? DEFAULTS.maxFailures,
+    lockMs: deps.lockMs ?? DEFAULTS.lockMs,
+    now,
+  });
+  return result.locked ? "locked" : "wrong";
+}
