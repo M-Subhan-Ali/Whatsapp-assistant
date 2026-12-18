@@ -66,6 +66,8 @@ const STYLES = raw(`
   .status-cancelled { background:#fef3f2; color:var(--bad); }
   a.button-link { display:inline-block; padding:.65rem 1rem; border-radius:.5rem; background:#fff; color:var(--ink); border:1px solid #b9c2cb; text-decoration:none; }
   input[type=time] { padding:.45rem .5rem; font:inherit; border:1px solid #b9c2cb; border-radius:.5rem; }
+  select { width:100%; padding:.65rem .75rem; font:inherit; border:1px solid #b9c2cb; border-radius:.5rem; background:#fff; }
+  h3 { font-size:1rem; margin:1.25rem 0 .25rem; }
   .field { margin-bottom:.5rem; }
   .field-error { color:var(--bad); font-size:.85rem; margin-top:.25rem; }
   label.check { display:inline-flex; align-items:center; gap:.4rem; font-weight:400; margin:0; }
@@ -86,6 +88,7 @@ export const NAV: NavItem[] = [
   { href: "/owner/chats", label: "Chats", needs: "view_conversations" },
   { href: "/owner/handoffs", label: "Handoffs", needs: "resolve_handoff" },
   { href: "/owner/menu", label: "Menu", needs: "toggle_availability" },
+  { href: "/owner/settings", label: "Settings", needs: "edit_settings" },
 ];
 
 type Page = { title: string; role: Role; email: string; current: string; body: unknown };
@@ -117,7 +120,7 @@ export function layout(page: Page) {
             )}
           </nav>
           <span class="muted">
-            ${page.email} (${page.role})
+            <a href="/owner/account">${page.email}</a> (${page.role})
             <form class="inline" method="post" action="/owner/logout">
               <button class="link" type="submit">Log out</button>
             </form>
