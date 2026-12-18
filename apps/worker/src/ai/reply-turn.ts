@@ -1,6 +1,7 @@
 import {
   buildPrompt,
   centsToMicros,
+  offersBookings,
   DEFAULT_PRICING,
   splitCostMicros,
   textOnlyNotice,
@@ -31,6 +32,7 @@ import { loadBusinessHours } from "./business-hours.ts";
 import { handleAiFailure, type AiFailureCause } from "./failure.ts";
 import { collectKnownAmounts, runGuardedTurn } from "./guarded-turn.ts";
 import { createHandoffTools, withToolErrorHandoff } from "./handoff-tools.ts";
+import { createBookingTools } from "./booking-tools.ts";
 import { createOrderTools } from "./order-tools.ts";
 import { buildOutgoing, createPresentation, pickLanguage } from "./presentation.ts";
 
@@ -197,6 +199,19 @@ export async function runAndCommitTurn(deps: TurnDeps, turn: ReadyTurn): Promise
       { ...target, log, onHandoff },
     ),
     ...createHandoffTools({ ...target, onHandoff }),
+    // Booking tools only for businesses that have a bookable service, so a restaurant's
+    // prompt and tool list are unchanged.
+    ...(offersBookings(turn.knowledge)
+      ? withToolErrorHandoff(
+          createBookingTools({
+            ...target,
+            currency: client.currency,
+            timeZone: client.timezone,
+            now: deps.now,
+          }),
+          { ...target, log, onHandoff },
+        )
+      : {}),
   };
 
   const result = await runGuardedTurn({

@@ -147,6 +147,7 @@ before(async () => {
     customerId: nameless,
     startsAt: new Date("2026-12-09T11:00:00Z"),
     endsAt: new Date("2026-12-09T11:30:00Z"),
+    blockedUntil: new Date("2026-12-09T11:30:00Z"),
     status: "confirmed",
     notes: "Haircut",
   });

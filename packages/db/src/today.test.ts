@@ -175,6 +175,7 @@ test("bookings: only today's live ones, in time order", async () => {
       customerId: c.id,
       startsAt: at(startsAt),
       endsAt: new Date(at(startsAt).getTime() + 30 * 60_000),
+      blockedUntil: new Date(at(startsAt).getTime() + 30 * 60_000),
       status,
       notes: status,
     });

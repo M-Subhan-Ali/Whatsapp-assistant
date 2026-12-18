@@ -136,6 +136,16 @@ const promptText = (model: MockLanguageModelV4, n = 0) =>
 
 // ---------------------------------------------------------------- tests
 
+test("a restaurant's assistant is not offered booking tools or booking rules", async () => {
+  const model = script(say("Chicken Biryani Rs 450 ki hai."));
+  const { deps } = setup(model);
+  await handleInbound(deps, await t.seedInbound("nb1", "biryani kitne ki hai", "923007770099"));
+  const names = (model.doGenerateCalls[0]!.tools ?? []).map((tool) => tool.name);
+  assert.ok(names.includes("search_menu"));
+  assert.ok(!names.some((n) => ["list_services", "check_slots", "create_booking"].includes(n)));
+  assert.ok(!promptText(model).includes("check_slots"));
+});
+
 test("the AI answers a question, and the turn's usage is recorded", async () => {
   const model = script(say("Chicken Biryani Rs 450 ki hai."));
   const { deps, queued } = setup(model);
