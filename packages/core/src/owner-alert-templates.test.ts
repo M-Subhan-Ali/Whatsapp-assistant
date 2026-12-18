@@ -20,7 +20,7 @@ test("the template body is filled in order, in both languages", () => {
 
 test("every template has the right placeholders and a Meta-safe name", () => {
   for (const [kind, byLanguage] of Object.entries(OWNER_ALERT_TEMPLATES)) {
-    const expected = kind === "new_order" ? 3 : 2;
+    const expected = { new_order: 3, handoff: 2, daily_summary: 4 }[kind]!;
     for (const t of Object.values(byLanguage)) {
       const found = [...t.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
       assert.deepEqual(

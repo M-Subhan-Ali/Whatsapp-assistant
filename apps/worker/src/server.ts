@@ -19,6 +19,7 @@ import type { InboundJob, OutboundJob, StatusJob } from "@app/db";
 import { loadWorkerEnv, resolveAiConfig, resolveSpeechConfig } from "./config.ts";
 import { handleInbound } from "./handler.ts";
 import { sendOutbound } from "./send.ts";
+import { queueDueDailySummaries } from "@app/db";
 import { sendDueOwnerAlerts } from "./owner-alerts.ts";
 import { handleStatus } from "./status.ts";
 
@@ -109,6 +110,21 @@ async function pollOwnerAlerts() {
 }
 const alertTimer = setInterval(() => void pollOwnerAlerts(), ALERT_POLL_MS);
 
+// Once a minute, queue the daily summary for any business whose evening has arrived. Each gets
+// one per local day, however often this runs (see queueDueDailySummaries).
+const SUMMARY_CHECK_MS = 60_000;
+async function scheduleDailySummaries() {
+  try {
+    const queued = await queueDueDailySummaries(db, { now: new Date() });
+    if (queued > 0) log.info({ queued }, "daily summaries queued");
+  } catch (err) {
+    log.error({ err }, "scheduling daily summaries failed");
+    captureError(err);
+  }
+}
+void scheduleDailySummaries();
+const summaryTimer = setInterval(() => void scheduleDailySummaries(), SUMMARY_CHECK_MS);
+
 log.info(
   {
     mode: env.WHATSAPP_MODE,
@@ -121,6 +137,7 @@ log.info(
 async function shutdown() {
   log.info("worker stopping");
   clearInterval(alertTimer);
+  clearInterval(summaryTimer);
   await queue.stop({ graceful: true });
   await sql.end();
   process.exit(0);

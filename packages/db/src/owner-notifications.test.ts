@@ -5,9 +5,11 @@ import { createDb } from "./client.ts";
 import { clients, ownerNotifications } from "./schema.ts";
 import { withTenant } from "./tenant.ts";
 import {
+  dailySummaryRef,
   listDueOwnerNotifications,
   lockOwnerNotification,
   markNotificationSkipped,
+  queueDueDailySummaries,
   queueOwnerNotification,
 } from "./owner-notifications.ts";
 
@@ -92,4 +94,66 @@ test("an alert is locked for one sender at a time", async () => {
     const second = await withTenant(db, a, (tx2) => lockOwnerNotification(tx2, row!.id));
     assert.equal(second, null);
   });
+});
+
+// ---------------------------------------------------------------- daily summary
+
+test("the summary reference is stable and differs by business and by day", () => {
+  const one = dailySummaryRef(a, "2026-12-10");
+  assert.equal(one, dailySummaryRef(a, "2026-12-10"));
+  assert.notEqual(one, dailySummaryRef(a, "2026-12-11"));
+  assert.notEqual(one, dailySummaryRef(b, "2026-12-10"));
+  assert.match(one, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+});
+
+test("a summary is queued once per local day, after 9 pm, only for businesses that want it", async () => {
+  const make = async (name: string, timezone: string, dailySummary: boolean, status = "active") => {
+    const [row] = await db
+      .insert(clients)
+      .values({
+        name,
+        slug: `${name}-${run}`,
+        businessType: "test",
+        timezone,
+        status: status as "active" | "paused",
+        settings: { alerts: { dailySummary } },
+      })
+      .returning({ id: clients.id });
+    return row!.id;
+  };
+  const karachi = await make("sum-pk", "Asia/Karachi", true);
+  const off = await make("sum-off", "Asia/Karachi", false);
+  const paused = await make("sum-paused", "Asia/Karachi", true, "paused");
+  const newYork = await make("sum-ny", "America/New_York", true);
+  const summaries = async (id: string) =>
+    (await withTenant(db, id, (tx) => tx.select().from(ownerNotifications))).filter(
+      (r) => r.kind === "daily_summary",
+    );
+
+  try {
+    // 8:30 pm in Karachi: too early.
+    await queueDueDailySummaries(db, { now: new Date("2026-12-10T15:30:00Z") });
+    assert.equal((await summaries(karachi)).length, 0);
+
+    // 9:30 pm in Karachi (and 11:30 am in New York).
+    await queueDueDailySummaries(db, { now: new Date("2026-12-10T16:30:00Z") });
+    assert.equal((await summaries(karachi)).length, 1);
+    assert.equal((await summaries(off)).length, 0, "switched off");
+    assert.equal((await summaries(paused)).length, 0, "paused business");
+    assert.equal((await summaries(newYork)).length, 0, "9 pm has not reached New York");
+
+    // The same evening again, and later that night: still one.
+    await queueDueDailySummaries(db, { now: new Date("2026-12-10T16:31:00Z") });
+    await queueDueDailySummaries(db, { now: new Date("2026-12-10T18:50:00Z") });
+    assert.equal((await summaries(karachi)).length, 1);
+
+    // New York's 9 pm is 2:00 am UTC the next day; Karachi's next evening is its next summary.
+    await queueDueDailySummaries(db, { now: new Date("2026-12-11T02:30:00Z") });
+    assert.equal((await summaries(newYork)).length, 1);
+    await queueDueDailySummaries(db, { now: new Date("2026-12-11T16:30:00Z") });
+    assert.equal((await summaries(karachi)).length, 2);
+  } finally {
+    for (const id of [karachi, off, paused, newYork])
+      await db.delete(clients).where(eq(clients.id, id));
+  }
 });
