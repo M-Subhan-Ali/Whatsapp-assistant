@@ -26,4 +26,5 @@ export * from "./owner-alert-templates.ts";
 export * from "./working-hours.ts";
 export * from "./slots.ts";
 export * from "./wa-rates.ts";
+export * from "./meta-onboarding.ts";
 export * from "./booking-reminder-templates.ts";

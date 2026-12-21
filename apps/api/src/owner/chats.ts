@@ -1,4 +1,4 @@
-import type { Chat, ChatCursor, ChatFilter, ChatList, ChatMessage } from "@app/db";
+import type { Chat, ChatCursor, ChatFilter, ChatList, ChatMessage, SupportGrant } from "@app/db";
 import { MAX_OWNER_REPLY_CHARS } from "@app/db";
 import { html } from "hono/html";
 import { ago, clock, customerLabel, handoffReasonLabel, shorten } from "./format.ts";
@@ -33,6 +33,15 @@ export const CHAT_NOTICES = {
     text: "WhatsApp only allows a free message within 24 hours of the customer's last message.",
   },
   unavailable: { kind: "error", text: "Sending is not available right now. Please try again." },
+  support_granted: {
+    kind: "ok",
+    text: "Support can now see this chat, and only this chat, for the time you chose. You can end it at any time, and every look is recorded under Settings.",
+  },
+  support_revoked: { kind: "ok", text: "Support can no longer see this chat." },
+  support_failed: {
+    kind: "error",
+    text: "Support access could not be changed. Please check the choices and try again.",
+  },
 } as const;
 
 export type ChatNoticeCode = keyof typeof CHAT_NOTICES;
@@ -183,7 +192,55 @@ export type ChatPage = {
   /** Can the owner send a free message right now (inside WhatsApp's 24-hour window)? */
   canReply: boolean;
   notice?: ChatNoticeCode;
+  /**
+   * Letting platform support see this one chat. Only owners can; `active` is support's current
+   * access, if any. Leave out to show nothing (staff).
+   */
+  support?: { active: SupportGrant | null };
 };
+
+/** "until 14:30 on 22 Dec", on the business's own clock. */
+function until(date: Date, timeZone: string): string {
+  const day = new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "short" }).format(
+    date,
+  );
+  return `${clock(date, timeZone)} on ${day}`;
+}
+
+function supportSection(chat: Chat, p: ChatPage, support: NonNullable<ChatPage["support"]>) {
+  const base = `/owner/chats/${chat.conversationId}/support`;
+  return html`<section class="card" id="support">
+    <h2>Help from support</h2>
+    ${
+      support.active
+        ? html`<p>
+              <strong>Support can see this chat</strong> until
+              ${until(support.active.expiresAt, p.timeZone)}.
+              <span class="muted small">Allowed by ${support.active.grantedByEmail}.</span>
+            </p>
+            ${support.active.reason ? html`<p class="muted">Reason: ${shorten(support.active.reason, 300)}</p>` : ""}
+            <form class="inline" method="post" action="${base}/${support.active.id}/revoke">
+              <button type="submit" class="secondary">End support's access now</button>
+            </form>`
+        : html`<p class="muted">
+              Nobody on the platform team can read your chats. If something looks wrong in this chat
+              and you want help, you can let support see this one chat for a limited time. They
+              cannot see any other chat, and every look is recorded for you under Settings.
+            </p>
+            <form method="post" action="${base}/grant">
+              <label for="support-reason">What do you want help with? (optional)</label>
+              <textarea id="support-reason" name="reason" rows="2" maxlength="300"></textarea>
+              <label for="support-hours">For how long</label>
+              <select id="support-hours" name="hours">
+                <option value="1">1 hour</option>
+                <option value="24" selected>1 day</option>
+                <option value="72">3 days</option>
+              </select>
+              <p><button type="submit" class="secondary">Let support see this chat</button></p>
+            </form>`
+    }
+  </section>`;
+}
 
 export function chatBody(p: ChatPage) {
   const { chat } = p;
@@ -255,5 +312,6 @@ export function chatBody(p: ChatPage) {
               </p>
               ${action("take-over", "Take over this chat")}`
       }
-    </section>`;
+    </section>
+    ${p.support ? supportSection(chat, p, p.support) : ""}`;
 }

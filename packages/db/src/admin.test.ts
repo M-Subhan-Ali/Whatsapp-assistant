@@ -8,10 +8,12 @@ import {
   clients,
   conversations,
   customers,
+  knowledgeItems,
   messages,
   orders,
   ownerNotifications,
   phoneNumbers,
+  staffUsers,
   usageEvents,
 } from "./schema.ts";
 import { withTenant } from "./tenant.ts";
@@ -23,6 +25,7 @@ import {
   findAdminByEmail,
   findAdminSession,
   getClientHealth,
+  getClientSetup,
   getMonthlyUsage,
   listAdminClients,
   recordFailedAdminLogin,
@@ -412,4 +415,182 @@ test("a session is found until it expires, and logging out removes it", async ()
   assert.equal(await findAdminSession(db, "unknown", now), null);
   await deleteAdminSession(db, `th-${run}`);
   assert.equal(await findAdminSession(db, `th-${run}`, now), null);
+});
+
+// ---------------------------------------------------------------- daily limit and setup views
+
+test("health shows today's AI spend and the daily limit in millionths of a dollar", async () => {
+  const health = await withAdmin(db, (tx) => getClientHealth(tx));
+  const row = health.find((h) => h.clientId === busy)!;
+  // The limit is stored in US cents: 500 cents is $5.00.
+  assert.equal(row.dailyCeilingMicros, 5_000_000);
+  // Only the AI event made just now falls in today; the older seeded ones and the WhatsApp fee do not.
+  assert.equal(row.aiSpendTodayMicros, 20_000);
+  const idle = health.find((h) => h.clientId === quiet)!;
+  assert.deepEqual([idle.dailyCeilingMicros, idle.aiSpendTodayMicros], [null, 0]);
+});
+
+test("setup shows what is in place as counts and yes/no answers", async () => {
+  const setup = await withAdmin(db, (tx) => getClientSetup(tx));
+  const mine = setup.find((s) => s.clientId === busy)!;
+  assert.deepEqual(
+    [
+      mine.phoneNumbers,
+      mine.numbersWithToken,
+      mine.hasCostLimit,
+      mine.hasCustomerMessage,
+      mine.hasOrder,
+    ],
+    [1, 1, true, true, true],
+  );
+  assert.deepEqual(
+    [
+      mine.hasOwnerLogin,
+      mine.menuItems,
+      mine.bookableServices,
+      mine.hasOpeningHours,
+      mine.faqsAndPolicies,
+      mine.hasAlertPhone,
+    ],
+    [false, 0, 0, false, 0, false],
+  );
+  const idle = setup.find((s) => s.clientId === quiet)!;
+  assert.deepEqual(
+    [idle.phoneNumbers, idle.hasCostLimit, idle.hasCustomerMessage, idle.hasOrder],
+    [0, false, false, false],
+  );
+});
+
+test("setup counts only what customers could use, and never reveals what it is", async () => {
+  await db.insert(knowledgeItems).values([
+    { clientId: quiet, kind: "menu_item", name: "Tea", priceMinor: 5000 },
+    {
+      clientId: quiet,
+      kind: "menu_item",
+      name: "Sold out tea",
+      priceMinor: 5000,
+      available: false,
+    },
+    { clientId: quiet, kind: "service", name: "Haircut", durationMinutes: 30 },
+    { clientId: quiet, kind: "service", name: "On enquiry" }, // no length: not bookable
+    { clientId: quiet, kind: "faq", name: "Q", description: "A secret answer" },
+    { clientId: quiet, kind: "policy", name: "P", description: "A secret policy" },
+    {
+      clientId: quiet,
+      kind: "hours",
+      name: "Opening hours",
+      data: { week: { mon: ["09:00", "17:00"] } },
+    },
+  ]);
+  await db
+    .update(clients)
+    .set({ settings: { alerts: { phone: "+923001234567", newOrders: true } } })
+    .where(eq(clients.id, quiet));
+  await db.insert(staffUsers).values({
+    clientId: quiet,
+    authUserId: crypto.randomUUID(),
+    email: `owner-${run}@setup.example`,
+    role: "owner",
+  });
+
+  const row = (await withAdmin(db, (tx) => getClientSetup(tx))).find((s) => s.clientId === quiet)!;
+  assert.deepEqual(
+    [
+      row.menuItems,
+      row.bookableServices,
+      row.faqsAndPolicies,
+      row.hasOpeningHours,
+      row.hasAlertPhone,
+      row.hasOwnerLogin,
+    ],
+    [1, 1, 2, true, true, true],
+  );
+  const text = JSON.stringify(row);
+  for (const secret of ["Tea", "Haircut", "secret answer", "+923001234567", "setup.example"]) {
+    assert.ok(!text.includes(secret), secret);
+  }
+});
+
+test("an alert number that is empty counts as not set", async () => {
+  await db
+    .update(clients)
+    .set({ settings: { alerts: { phone: "" } } })
+    .where(eq(clients.id, quiet));
+  const row = (await withAdmin(db, (tx) => getClientSetup(tx))).find((s) => s.clientId === quiet)!;
+  assert.equal(row.hasAlertPhone, false);
+});
+
+test("the setup view is closed to businesses and has no content columns", async () => {
+  await assert.rejects(
+    withTenant(db, busy, (tx) => tx.execute(dsql`select * from client_setup limit 1`)),
+    denied,
+  );
+  const cols = await db.execute<{ column_name: string }>(dsql`
+    select column_name from information_schema.columns
+    where table_schema = 'public' and table_name = 'client_setup'`);
+  assert.deepEqual(cols.map((c) => c.column_name).sort(), [
+    "bookable_services",
+    "client_id",
+    "faqs_and_policies",
+    "has_alert_phone",
+    "has_cost_limit",
+    "has_customer_message",
+    "has_opening_hours",
+    "has_order",
+    "has_owner_login",
+    "menu_items",
+    "numbers_unfinished",
+    "numbers_with_token",
+    "phone_numbers",
+  ]);
+});
+
+test("setup counts only finished connections as numbers, and reports unfinished ones", async () => {
+  const [pending] = await db
+    .insert(phoneNumbers)
+    .values({
+      clientId: quiet,
+      waPhoneNumberId: `wa-pending-${run}`,
+      displayNumber: "+920000000999",
+      accessTokenEncrypted: "enc",
+      connectionStatus: "pending",
+    })
+    .returning({ id: phoneNumbers.id });
+  const [failed] = await db
+    .insert(phoneNumbers)
+    .values({
+      clientId: quiet,
+      waPhoneNumberId: `wa-failed-${run}`,
+      displayNumber: "+920000000998",
+      accessTokenEncrypted: "enc",
+      connectionStatus: "failed",
+      connectionDetail: "register_number: refused",
+    })
+    .returning({ id: phoneNumbers.id });
+  const unfinished = (await withAdmin(db, (tx) => getClientSetup(tx))).find(
+    (s) => s.clientId === quiet,
+  )!;
+  assert.deepEqual(
+    [unfinished.phoneNumbers, unfinished.numbersWithToken, unfinished.numbersUnfinished],
+    [0, 0, 2],
+  );
+
+  // Once one finishes, it counts, and the other is still reported as unfinished.
+  await db
+    .update(phoneNumbers)
+    .set({ connectionStatus: "connected" })
+    .where(eq(phoneNumbers.id, pending!.id));
+  const some = (await withAdmin(db, (tx) => getClientSetup(tx))).find((s) => s.clientId === quiet)!;
+  assert.deepEqual([some.phoneNumbers, some.numbersWithToken, some.numbersUnfinished], [1, 1, 1]);
+  assert.ok(failed);
+  // A number set up by hand (before connections were tracked) counts as connected.
+  const legacy = await db
+    .insert(phoneNumbers)
+    .values({
+      clientId: quiet,
+      waPhoneNumberId: `wa-legacy-${run}`,
+      displayNumber: "+920000000997",
+    })
+    .returning({ status: phoneNumbers.connectionStatus });
+  assert.equal(legacy[0]!.status, "connected");
 });

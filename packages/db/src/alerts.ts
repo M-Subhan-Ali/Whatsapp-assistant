@@ -2,7 +2,10 @@ import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import type { Tx } from "./tenant.ts";
 import { alerts } from "./schema.ts";
 
-export type AlertKind = "ai_down" | "cost_ceiling";
+export type AlertKind =
+  | "ai_down"
+  | "cost_ceiling" // the daily AI budget is used up
+  | "cost_warning"; // the daily AI budget is nearly used up
 
 /** One alert per client and kind per this many minutes, so an outage is one alert, not hundreds. */
 export const ALERT_DEDUPE_MINUTES = 15;

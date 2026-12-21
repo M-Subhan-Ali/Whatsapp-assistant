@@ -1,4 +1,4 @@
-import { formatMoney } from "@app/core";
+import { COST_WARNING_FRACTION } from "@app/db";
 import type { AdminClient, ClientHealthRow, MonthlyUsageRow } from "@app/db";
 import { html } from "hono/html";
 import { ago } from "../owner/format.ts";
@@ -63,7 +63,8 @@ export function clientsBody(clients: AdminClient[]) {
                           ${
                             c.dailyCostCeilingMinor == null
                               ? html`<span class="muted">none</span>`
-                              : formatMoney(c.dailyCostCeilingMinor, c.currency)
+                              : // Stored in US cents, whatever the business's own currency is.
+                                usd(c.dailyCostCeilingMinor * 10_000)
                           }
                         </td>
                         <td>${c.createdAt.toISOString().slice(0, 10)}</td>
@@ -215,6 +216,13 @@ const STALE_AFTER_DAYS = 7;
 export function healthFlags(row: ClientHealthRow, now: Date): string[] {
   const flags: string[] = [];
   if (row.status === "paused") flags.push("Paused");
+  if (row.dailyCeilingMicros !== null && row.dailyCeilingMicros > 0) {
+    const used = row.aiSpendTodayMicros / row.dailyCeilingMicros;
+    if (used >= 1) flags.push("Daily AI limit reached: replies are paused until midnight");
+    else if (used >= COST_WARNING_FRACTION) {
+      flags.push(`Used ${Math.floor(used * 100)}% of its daily AI limit`);
+    }
+  }
   if (row.openAlerts > 0)
     flags.push(`${row.openAlerts} open alert${row.openAlerts === 1 ? "" : "s"}`);
   if (row.failedMessages24h > 0) {
@@ -260,7 +268,7 @@ export function healthBody(rows: ClientHealthRow[], now: Date) {
                     <th>Needs attention</th>
                     <th>Last customer message</th>
                     <th class="num">Messages in / out (24 h)</th>
-                    <th class="num">AI spend (24 h)</th>
+                    <th class="num">AI spend today / daily limit</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -284,7 +292,14 @@ export function healthBody(rows: ClientHealthRow[], now: Date) {
                         ${r.lastInboundAt ? ago(r.lastInboundAt, now) : html`<span class="muted">never</span>`}
                       </td>
                       <td class="num">${r.inbound24h} / ${r.outbound24h}</td>
-                      <td class="num">${usd(r.aiSpend24hMicros)}</td>
+                      <td class="num">
+                        ${usd(r.aiSpendTodayMicros)} /
+                        ${
+                          r.dailyCeilingMicros === null
+                            ? html`<span class="muted">no limit</span>`
+                            : usd(r.dailyCeilingMicros)
+                        }
+                      </td>
                     </tr>`;
                   })}
                 </tbody>

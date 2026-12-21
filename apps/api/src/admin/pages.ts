@@ -20,12 +20,14 @@ const ADMIN_STYLES = raw(`
   .status-paused { background:#f3f4f6; color:var(--muted); }
 `);
 
-export type AdminNavKey = "clients" | "usage" | "health";
+export type AdminNavKey = "clients" | "usage" | "health" | "onboarding" | "support";
 
 const NAV: { key: AdminNavKey; href: string; label: string }[] = [
   { key: "clients", href: "/admin", label: "Clients" },
   { key: "usage", href: "/admin/usage", label: "Usage and cost" },
   { key: "health", href: "/admin/health", label: "Health" },
+  { key: "onboarding", href: "/admin/onboarding", label: "Onboarding" },
+  { key: "support", href: "/admin/support", label: "Support access" },
 ];
 
 export function adminLayout(page: {

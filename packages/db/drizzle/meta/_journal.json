@@ -106,6 +106,34 @@
       "when": 1797852360901,
       "tag": "0014_certain_iron_lad",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797853973544,
+      "tag": "0015_admin_setup_and_limit_views",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797856818950,
+      "tag": "0016_dashing_wong",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797857336733,
+      "tag": "0017_brown_pet_avengers",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797857360084,
+      "tag": "0018_setup_counts_finished_numbers",
+      "breakpoints": true
     }
   ]
 }

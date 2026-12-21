@@ -18,8 +18,15 @@ export const DEFAULT_LIMITS: TurnLimits = {
   botRepliesPerDay: 60,
 };
 
+/** Whoever runs the platform is warned once a business has used this share of its daily AI limit. */
+export const COST_WARNING_FRACTION = 0.8;
+
 export type LimitDecision =
-  | { action: "allow" }
+  /**
+   * Go ahead. `nearCeiling` is set when the business is close to its daily limit (see
+   * COST_WARNING_FRACTION), so the caller can warn without refusing anything.
+   */
+  | { action: "allow"; nearCeiling?: { spentMicros: number; ceilingMicros: number } }
   /** Too many messages too fast: say nothing, spend nothing. */
   | { action: "drop"; reason: "rate_limit_minute" | "rate_limit_hour" }
   /** The chat has gone on too long for a bot: hand it to the owner. */
@@ -93,6 +100,12 @@ export async function evaluateTurnLimits(
         reason: "cost_ceiling",
         spentMicros,
         ceilingMicros: input.ceilingMicros,
+      };
+    }
+    if (spentMicros >= input.ceilingMicros * COST_WARNING_FRACTION) {
+      return {
+        action: "allow",
+        nearCeiling: { spentMicros, ceilingMicros: input.ceilingMicros },
       };
     }
   }

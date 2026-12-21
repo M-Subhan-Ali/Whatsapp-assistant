@@ -35,3 +35,5 @@ export * from "./bookings.ts";
 export * from "./booking-reminders.ts";
 export * from "./bookings-admin.ts";
 export * from "./admin.ts";
+export * from "./support.ts";
+export * from "./phone-connection.ts";

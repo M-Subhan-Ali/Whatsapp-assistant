@@ -1,6 +1,7 @@
 import {
   addDays,
   can,
+  cleanText,
   describeWeeklyHours,
   hashPassword,
   hashSessionToken,
@@ -24,6 +25,11 @@ import {
   changeStaffRole,
   countChats,
   createItem,
+  createSupportGrant,
+  getActiveSupportGrant,
+  listPhoneConnections,
+  listSupportActivity,
+  revokeSupportGrant,
   countHandoffs,
   countOrders,
   getChat,
@@ -61,7 +67,15 @@ import {
 } from "@app/db";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { connectWhatsApp, resumeConnection, type ConnectDeps } from "../onboarding/connect.ts";
 import { LIVE_SCRIPT } from "./live.ts";
+import {
+  EMBEDDED_SIGNUP_SCRIPT,
+  SIGNUP_PAGE_CSP,
+  isWhatsappNotice,
+  whatsappBody,
+  type SignupConfig,
+} from "./whatsapp.ts";
 import { bookingsBody, isBookingNotice } from "./bookings.ts";
 import { parseRange, resultsBody } from "./results.ts";
 import { checkCurrentPassword, login, logout, staffForToken, type AuthDeps } from "./auth.ts";
@@ -70,6 +84,7 @@ import {
   requireStaff,
   sameOriginOnly,
   securityHeaders,
+  setPageCsp,
   SESSION_COOKIE,
   type OwnerEnv,
 } from "./middleware.ts";
@@ -126,6 +141,12 @@ export type OwnerDeps = AuthDeps & {
   secureCookies: boolean;
   /** Starts the job that sends a queued message. Without it, owner replies are unavailable. */
   enqueueOutbound?: (job: OutboundJob) => Promise<unknown>;
+  /**
+   * Connecting a business's own WhatsApp number through Meta's Embedded Signup. Leave out and the
+   * WhatsApp settings page says it is not switched on. `signup` (the Meta app's ids) shows the
+   * button; `connect` is what does the work once the sign-in finishes.
+   */
+  whatsappSetup?: { signup?: SignupConfig; connect: ConnectDeps };
 };
 
 // Same message for a wrong password and an unknown email: never say which one was wrong.
@@ -371,9 +392,11 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     const id = c.req.param("id");
     if (!UUID.test(id)) return c.text("Not found", 404);
 
-    const { chat, client } = await withTenant(deps.db, staff.clientId, async (tx) => ({
+    const canShare = can(staff.role, "edit_settings"); // only an owner can let support in
+    const { chat, client, grant } = await withTenant(deps.db, staff.clientId, async (tx) => ({
       chat: await getChat(tx, id),
       client: await getClientProfile(tx, staff.clientId),
+      grant: canShare ? await getActiveSupportGrant(tx, id) : undefined,
     }));
     if (!chat) return c.text("Not found", 404);
 
@@ -392,6 +415,7 @@ export function createOwnerRoutes(deps: OwnerDeps) {
           timeZone: client.timezone,
           canReply: isWithinServiceWindow(chat.lastInboundAt, now),
           notice: isChatNotice(msg) ? msg : undefined,
+          support: grant === undefined ? undefined : { active: grant },
         }),
       }),
     );
@@ -411,6 +435,56 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     if (!result.ok) return c.text("Not found", 404);
     return backToChat(c, id, result.alreadyWithOwner ? "already" : "taken", "#latest");
   });
+
+  // Letting platform support see one chat. Only an owner can, and only for a few fixed lengths.
+  const SUPPORT_HOURS = new Set([1, 24, 72]);
+
+  app.post(
+    "/chats/:id/support/grant",
+    requireStaff(deps),
+    requireCan("edit_settings"),
+    async (c) => {
+      const staff = c.get("staff");
+      const id = c.req.param("id");
+      if (!UUID.test(id)) return c.text("Not found", 404);
+      const form = textFields(await c.req.parseBody().catch(() => ({})));
+      const hours = Number(form.hours);
+      if (!SUPPORT_HOURS.has(hours)) return backToChat(c, id, "support_failed", "#support");
+      const result = await withTenant(deps.db, staff.clientId, (tx) =>
+        createSupportGrant(tx, {
+          clientId: staff.clientId,
+          conversationId: id,
+          staffId: staff.staffId,
+          staffEmail: staff.email,
+          reason: cleanText(form.reason),
+          hours,
+        }),
+      );
+      if (!result.ok && result.error === "chat_not_found") return c.text("Not found", 404);
+      return backToChat(c, id, result.ok ? "support_granted" : "support_failed", "#support");
+    },
+  );
+
+  app.post(
+    "/chats/:id/support/:grantId/revoke",
+    requireStaff(deps),
+    requireCan("edit_settings"),
+    async (c) => {
+      const staff = c.get("staff");
+      const id = c.req.param("id");
+      const grantId = c.req.param("grantId");
+      if (!UUID.test(id) || !UUID.test(grantId)) return c.text("Not found", 404);
+      const ended = await withTenant(deps.db, staff.clientId, (tx) =>
+        revokeSupportGrant(tx, {
+          clientId: staff.clientId,
+          grantId,
+          staffId: staff.staffId,
+          staffEmail: staff.email,
+        }),
+      );
+      return backToChat(c, id, ended ? "support_revoked" : "support_failed", "#support");
+    },
+  );
 
   app.post("/chats/:id/return", requireStaff(deps), requireCan("take_over_chat"), async (c) => {
     const staff = c.get("staff");
@@ -779,9 +853,10 @@ export function createOwnerRoutes(deps: OwnerDeps) {
     status: 200 | 422 = 200,
   ) => {
     const staff = c.get("staff");
-    const { client, team } = await withTenant(deps.db, staff.clientId, async (tx) => ({
+    const { client, team, supportLog } = await withTenant(deps.db, staff.clientId, async (tx) => ({
       client: await getClientProfile(tx, staff.clientId),
       team: await listStaff(tx),
+      supportLog: await listSupportActivity(tx, 30),
     }));
     return c.html(
       layout({
@@ -798,6 +873,7 @@ export function createOwnerRoutes(deps: OwnerDeps) {
           },
           alerts: parseAlertPrefs(client.settings),
           staff: team,
+          supportLog,
           myStaffId: staff.staffId,
           now: clockNow(),
           notice: opts.notice,
@@ -807,6 +883,99 @@ export function createOwnerRoutes(deps: OwnerDeps) {
       status,
     );
   };
+
+  // ---------------------------------------------------------------- WhatsApp connection
+
+  app.get("/embedded-signup.js", (c) => {
+    c.header("Content-Type", "text/javascript; charset=utf-8");
+    return c.body(EMBEDDED_SIGNUP_SCRIPT);
+  });
+
+  app.get("/settings/whatsapp", requireStaff(deps), requireCan("edit_settings"), async (c) => {
+    const staff = c.get("staff");
+    const connections = await withTenant(deps.db, staff.clientId, (tx) => listPhoneConnections(tx));
+    const setup = deps.whatsappSetup;
+    // Meta's own scripts and windows are allowed on this one page, and only when the button shows.
+    if (setup?.signup) setPageCsp(c, SIGNUP_PAGE_CSP);
+    const msg = c.req.query("msg");
+    return c.html(
+      layout({
+        title: "WhatsApp",
+        role: staff.role,
+        email: staff.email,
+        current: "/owner/settings",
+        body: whatsappBody({
+          connections,
+          signup: setup?.signup,
+          canConnect: !!setup,
+          notice: isWhatsappNotice(msg) ? msg : undefined,
+        }),
+      }),
+    );
+  });
+
+  /** The business's own alert number, used to send Meta's sample message once connected. */
+  const alertNumber = (clientId: string) =>
+    withTenant(
+      deps.db,
+      clientId,
+      async (tx) => parseAlertPrefs((await getClientProfile(tx, clientId)).settings).phone,
+    );
+
+  // Called by the Embedded Signup script with what Meta returned. Answers with JSON for the script.
+  app.post(
+    "/settings/whatsapp/connect",
+    requireStaff(deps),
+    requireCan("edit_settings"),
+    async (c) => {
+      const staff = c.get("staff");
+      const setup = deps.whatsappSetup;
+      if (!setup) {
+        return c.json({ ok: false, message: "Connecting a number is not switched on yet." }, 501);
+      }
+      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+      const text = (v: unknown) => (typeof v === "string" ? v : "");
+      const result = await connectWhatsApp(setup.connect, {
+        clientId: staff.clientId,
+        code: text(body?.code),
+        wabaId: text(body?.wabaId),
+        phoneNumberId: text(body?.phoneNumberId),
+        testRecipient: await alertNumber(staff.clientId),
+      });
+      if (!result.ok) return c.json({ ok: false, message: result.message }, 422);
+      const test =
+        result.testMessage === "sent"
+          ? " A test message was sent to your alert number."
+          : result.testMessage === "failed"
+            ? " The test message could not be sent, but the number is connected."
+            : "";
+      return c.json({
+        ok: true,
+        message: `${result.displayNumber} is connected.${test}`,
+        testMessage: result.testMessage,
+      });
+    },
+  );
+
+  app.post(
+    "/settings/whatsapp/:id/retry",
+    requireStaff(deps),
+    requireCan("edit_settings"),
+    async (c) => {
+      const staff = c.get("staff");
+      const id = c.req.param("id");
+      const back = (code: string) => c.redirect(`/owner/settings/whatsapp?msg=${code}`, 303);
+      if (!UUID.test(id)) return c.text("Not found", 404);
+      if (!deps.whatsappSetup) return back("not_set_up");
+      const result = await resumeConnection(deps.whatsappSetup.connect, {
+        clientId: staff.clientId,
+        connectionId: id,
+        testRecipient: await alertNumber(staff.clientId),
+      });
+      if (result.ok) return back("retried");
+      return back(result.connectionId ? "retry_failed" : "retry_unavailable");
+    },
+  );
 
   app.get("/settings", requireStaff(deps), requireCan("edit_settings"), (c) => {
     const msg = c.req.query("msg");
