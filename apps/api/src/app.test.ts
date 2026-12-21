@@ -183,7 +183,12 @@ test("POST /webhook hands status updates to ingestStatuses", async () => {
                 {
                   id: "wamid.out1",
                   status: "delivered",
-                  pricing: { category: "service", type: "free_customer_service" },
+                  pricing: {
+                    billable: false,
+                    pricing_model: "PMP",
+                    category: "service",
+                    type: "free_customer_service",
+                  },
                 },
               ],
             },
@@ -200,6 +205,8 @@ test("POST /webhook hands status updates to ingestStatuses", async () => {
       status: "delivered",
       pricingCategory: "service",
       pricingType: "free_customer_service",
+      billable: false,
+      pricingModel: "PMP",
       error: undefined,
     },
   ]);

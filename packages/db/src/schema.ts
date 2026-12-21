@@ -326,7 +326,13 @@ export const usageEvents = pgTable(
     metadata: jsonb("metadata").notNull().default({}),
     createdAt: createdAt(),
   },
-  (t) => [index("usage_events_client_created_idx").on(t.clientId, t.createdAt)],
+  (t) => [
+    index("usage_events_client_created_idx").on(t.clientId, t.createdAt),
+    // A billable WhatsApp message is recorded once, however many status updates mention it.
+    uniqueIndex("usage_events_wa_message_uq")
+      .on(sql`(${t.metadata}->>'waMessageId')`)
+      .where(sql`${t.kind} = 'wa_message'`),
+  ],
 );
 
 // Things the business owner should know about, such as the AI being down or a budget used up.
@@ -389,4 +395,34 @@ export const bookingReminders = pgTable(
     sentAt: timestamp("sent_at", { withTimezone: true }),
   },
   (t) => [index("booking_reminders_due_idx").on(t.status, t.nextAttemptAt)],
+);
+
+// People who run the platform itself. They belong to no business and have their own login. They
+// never act as a business: they read usage and health through the app_admin database role, which
+// has no access to messages, customers or orders (see migration 0014).
+export const adminUsers = pgTable(
+  "admin_users",
+  {
+    id: id(),
+    email: text("email").notNull(),
+    passwordHash: text("password_hash"),
+    failedLogins: integer("failed_logins").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("admin_users_email_uq").on(sql`lower(${t.email})`)],
+);
+
+export const adminSessions = pgTable(
+  "admin_sessions",
+  {
+    id: id(),
+    adminUserId: uuid("admin_user_id")
+      .notNull()
+      .references(() => adminUsers.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("admin_sessions_admin_idx").on(t.adminUserId)],
 );

@@ -26,6 +26,8 @@ const app = createApp({
     // Replies typed on the dashboard go out through the same send queue as the assistant's.
     enqueueOutbound: (job) => enqueueOutbound(queue, job),
   },
+  // The platform admin site. It reads usage and health only, never messages or orders.
+  admin: { db, secureCookies: env.NODE_ENV === "production" },
   log,
   ingest: (tenant, messages) => ingestInbound(db, enqueue, tenant, messages),
   ingestStatuses: async (tenant, updates) => {

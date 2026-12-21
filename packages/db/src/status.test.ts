@@ -2,9 +2,17 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { createDb } from "./client.ts";
-import { clients, conversations, customers, messages, phoneNumbers } from "./schema.ts";
+import {
+  clients,
+  conversations,
+  customers,
+  messages,
+  phoneNumbers,
+  usageEvents,
+} from "./schema.ts";
 import { applyStatusUpdate } from "./status.ts";
 import { withTenant } from "./tenant.ts";
+import { getSpendTodayMicros } from "./usage.ts";
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is required (run pnpm db:up and db:migrate)");
@@ -123,4 +131,112 @@ test("inbound messages are never changed by a status", async () => {
     .values({ clientId, conversationId, direction: "inbound", waMessageId: wa, body: "x" });
   assert.equal(await apply({ waMessageId: wa, status: "read" }), "not_found");
   assert.equal((await get(wa)).status, "received");
+});
+
+// ---------------------------------------------------------------- billable messages
+
+const usageFor = async (wa: string) =>
+  (await db.select().from(usageEvents).where(eq(usageEvents.clientId, clientId))).filter(
+    (u) => (u.metadata as { waMessageId?: string }).waMessageId === wa,
+  );
+
+test("a billable message is recorded once as usage, with its category and chat", async () => {
+  const wa = await outbound("queued");
+  const res = await apply(
+    {
+      waMessageId: wa,
+      status: "sent",
+      billable: true,
+      pricingModel: "PMP",
+      pricingCategory: "utility",
+      pricingType: "regular",
+    },
+    // no price known yet
+  );
+  assert.equal(res, "updated");
+  const [event] = await usageFor(wa);
+  assert.ok(event);
+  assert.equal(event.kind, "wa_message");
+  assert.equal(event.quantity, 1);
+  assert.equal(event.costMicros, null);
+  assert.equal(event.conversationId, conversationId);
+  assert.deepEqual(event.metadata, {
+    waMessageId: wa,
+    category: "utility",
+    type: "regular",
+    pricingModel: "PMP",
+  });
+});
+
+test("later statuses for the same message do not record it again", async () => {
+  const wa = await outbound("sent");
+  const billable = { billable: true, pricingCategory: "utility" };
+  await apply({ waMessageId: wa, status: "sent", ...billable });
+  await apply({ waMessageId: wa, status: "delivered", ...billable });
+  await apply({ waMessageId: wa, status: "read", ...billable });
+  assert.equal((await usageFor(wa)).length, 1);
+});
+
+test("a repeated identical status is still just 'ignored' and records nothing new", async () => {
+  const wa = await outbound("sent");
+  const update = {
+    waMessageId: wa,
+    status: "sent" as const,
+    billable: true,
+    pricingCategory: "utility",
+  };
+  assert.equal(await apply(update), "updated");
+  assert.equal(await apply(update), "ignored");
+  assert.equal((await usageFor(wa)).length, 1);
+});
+
+test("a free or unmarked message is not recorded as usage", async () => {
+  const free = await outbound("sent");
+  await apply({
+    waMessageId: free,
+    status: "delivered",
+    billable: false,
+    pricingCategory: "service",
+    pricingType: "free_customer_service",
+  });
+  const unmarked = await outbound("sent");
+  await apply({ waMessageId: unmarked, status: "delivered", pricingCategory: "service" });
+  assert.equal((await usageFor(free)).length, 0);
+  assert.equal((await usageFor(unmarked)).length, 0);
+});
+
+test("when the price is known it is stored with the event", async () => {
+  const wa = await outbound("sent");
+  await withTenant(db, clientId, (tx) =>
+    applyStatusUpdate(
+      tx,
+      { waMessageId: wa, status: "sent", billable: true, pricingCategory: "marketing" },
+      { costMicros: 10700 },
+    ),
+  );
+  assert.equal((await usageFor(wa))[0]!.costMicros, 10700);
+});
+
+test("a status for a message we never sent records nothing", async () => {
+  const wa = `wamid.${run}.ghost`;
+  assert.equal(await apply({ waMessageId: wa, status: "sent", billable: true }), "not_found");
+  assert.equal((await usageFor(wa)).length, 0);
+});
+
+test("WhatsApp's own fees do not count toward the daily AI cost ceiling", async () => {
+  const before_ = await withTenant(db, clientId, (tx) =>
+    getSpendTodayMicros(tx, clientId, "UTC", new Date()),
+  );
+  const wa = await outbound("sent");
+  await withTenant(db, clientId, (tx) =>
+    applyStatusUpdate(
+      tx,
+      { waMessageId: wa, status: "sent", billable: true, pricingCategory: "marketing" },
+      { costMicros: 5_000_000 },
+    ),
+  );
+  const after_ = await withTenant(db, clientId, (tx) =>
+    getSpendTodayMicros(tx, clientId, "UTC", new Date()),
+  );
+  assert.equal(after_, before_);
 });

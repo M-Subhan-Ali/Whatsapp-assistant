@@ -16,7 +16,8 @@
     "test": "node --env-file-if-exists=../../.env --test \"src/**/*.test.ts\"",
     "lint": "eslint src",
     "dev": "node --watch --env-file-if-exists=../../.env src/server.ts",
-    "create-staff": "node --env-file-if-exists=../../.env src/scripts/create-staff.ts"
+    "create-staff": "node --env-file-if-exists=../../.env src/scripts/create-staff.ts",
+    "create-admin": "node --env-file-if-exists=../../.env src/scripts/create-admin.ts"
   },
   "devDependencies": {
     "drizzle-orm": "^0.45.4"

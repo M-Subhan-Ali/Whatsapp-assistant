@@ -7,7 +7,7 @@ import { html, raw } from "hono/html";
  * (`raw` is used only for fixed, trusted text such as the stylesheet.)
  */
 
-const STYLES = raw(`
+export const STYLES = raw(`
   :root { --ink:#1b1f23; --muted:#5b6670; --line:#e3e7eb; --bg:#f6f8fa; --card:#fff; --brand:#0b6b4d; --bad:#b42318; }
   * { box-sizing: border-box; }
   body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
