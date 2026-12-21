@@ -86,7 +86,14 @@ const statusSchema = z
   .object({
     id: z.string().min(1),
     status: z.string(),
-    pricing: z.object({ category: z.string().optional(), type: z.string().optional() }).optional(),
+    pricing: z
+      .object({
+        billable: z.boolean().optional(),
+        pricing_model: z.string().optional(),
+        category: z.string().optional(),
+        type: z.string().optional(),
+      })
+      .optional(),
     errors: z
       .array(z.object({ code: z.number().optional(), title: z.string().optional() }).passthrough())
       .optional(),
@@ -108,6 +115,8 @@ export function extractStatusUpdates(value: Record<string, unknown>): StatusUpda
       status: s.status as DeliveryStatus,
       pricingCategory: s.pricing?.category,
       pricingType: s.pricing?.type,
+      billable: s.pricing?.billable,
+      pricingModel: s.pricing?.pricing_model,
       error: err
         ? `whatsapp_${err.code ?? "error"}${err.title ? `: ${err.title}` : ""}`
         : undefined,

@@ -16,7 +16,12 @@ import {
   enqueueOutbound,
 } from "@app/db";
 import type { InboundJob, OutboundJob, StatusJob } from "@app/db";
-import { loadWorkerEnv, resolveAiConfig, resolveSpeechConfig } from "./config.ts";
+import {
+  loadWorkerEnv,
+  resolveAiConfig,
+  resolveSpeechConfig,
+  resolveWaRateCard,
+} from "./config.ts";
 import { handleInbound } from "./handler.ts";
 import { sendOutbound } from "./send.ts";
 import { queueDueDailySummaries } from "@app/db";
@@ -38,6 +43,7 @@ const queue = await createQueue(env.DATABASE_URL);
 
 const aiConfig = resolveAiConfig(env);
 const speechConfig = resolveSpeechConfig(env);
+const waRateCard = resolveWaRateCard(env);
 const inboundDeps = {
   db,
   log,
@@ -87,7 +93,7 @@ await queue.work<StatusJob, void, { includeMetadata: true }>(
   { includeMetadata: true },
   async (jobs) => {
     for (const job of jobs) {
-      await handleStatus({ db, log }, job.data, {
+      await handleStatus({ db, log, rateCard: waRateCard }, job.data, {
         finalAttempt: job.retryCount >= job.retryLimit,
       });
     }
@@ -152,6 +158,9 @@ log.info(
     mode: env.WHATSAPP_MODE,
     ai: aiConfig ? aiConfig.model : "off (echo mode)",
     voice: speechConfig ? speechConfig.provider : "off",
+    waRates: waRateCard
+      ? Object.keys(waRateCard).join(", ")
+      : "not set (billable messages counted, price unknown)",
   },
   "worker started",
 );

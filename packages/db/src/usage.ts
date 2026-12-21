@@ -1,4 +1,4 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, ne, sql } from "drizzle-orm";
 import type { Tx } from "./tenant.ts";
 import { startOfLocalDay } from "./local-day.ts";
 import { usageEvents } from "./schema.ts";
@@ -50,6 +50,9 @@ export async function getSpendTodayMicros(
       and(
         eq(usageEvents.clientId, clientId),
         gte(usageEvents.createdAt, startOfLocalDay(now, timeZone)),
+        // The daily ceiling guards AI and speech spend. WhatsApp's own message fees are
+        // reported separately, so a burst of billable template messages cannot pause the assistant.
+        ne(usageEvents.kind, "wa_message"),
       ),
     );
   return Number(row?.total ?? 0);

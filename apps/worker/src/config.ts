@@ -1,4 +1,4 @@
-import { baseEnvSchema, loadEnvWith } from "@app/core";
+import { baseEnvSchema, loadEnvWith, parseWaRateCard, type WaRateCard } from "@app/core";
 import { z } from "zod";
 
 const workerEnvSchema = baseEnvSchema
@@ -25,6 +25,10 @@ const workerEnvSchema = baseEnvSchema
     STT_PROVIDER: z.string().optional(), // a name for logs and cost reports
     // What the service charges per minute of audio, in US dollars, for the daily cost ceiling.
     STT_USD_PER_MINUTE: z.string().optional(),
+    // What WhatsApp charges per message, by Meta pricing category, as JSON in US dollars, from
+    // Meta's current rate card, like {"utility": 0.0053}. Leave empty until you have it: billable
+    // messages are still counted, with the price shown as unknown.
+    WHATSAPP_RATES_USD: z.string().optional(),
   })
   .refine((e) => e.WHATSAPP_MODE !== "cloud" || !!e.WHATSAPP_ACCESS_TOKEN || !!e.ENCRYPTION_KEY, {
     message: "cloud mode needs ENCRYPTION_KEY (stored tokens) or WHATSAPP_ACCESS_TOKEN",
@@ -74,6 +78,11 @@ export type SpeechConfig = {
 };
 
 /** The speech-to-text settings, or null when none are set. Throws if only some are. */
+/** What WhatsApp charges per message by category, or null while no rates are set. Throws on a typo. */
+export function resolveWaRateCard(env: WorkerEnv): WaRateCard | null {
+  return parseWaRateCard(env.WHATSAPP_RATES_USD);
+}
+
 export function resolveSpeechConfig(env: WorkerEnv): SpeechConfig | null {
   const baseUrl = env.STT_BASE_URL?.trim();
   const apiKey = env.STT_API_KEY?.trim();

@@ -106,3 +106,32 @@ test("a tapped list row becomes the customer's words", () => {
   });
   assert.equal(out[0]!.text, "Chicken Biryani");
 });
+
+test("a status carries whether Meta bills for it, and how", () => {
+  const status = (pricing: object) =>
+    extractStatusUpdates({
+      statuses: [{ id: "wamid.P", status: "sent", pricing }],
+    } as Record<string, unknown>)[0]!;
+
+  const paid = status({
+    billable: true,
+    pricing_model: "PMP",
+    category: "utility",
+    type: "regular",
+  });
+  assert.equal(paid.billable, true);
+  assert.equal(paid.pricingModel, "PMP");
+
+  const free = status({
+    billable: false,
+    pricing_model: "PMP",
+    category: "service",
+    type: "free_customer_service",
+  });
+  assert.equal(free.billable, false);
+
+  // Older or partial payloads: nothing is assumed.
+  const bare = status({ category: "utility" });
+  assert.equal(bare.billable, undefined);
+  assert.equal(bare.pricingModel, undefined);
+});

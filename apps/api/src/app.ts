@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import type { InboundMessage, StatusUpdate, TenantRef } from "@app/db";
+import { createAdminRoutes, type AdminDeps } from "./admin/routes.ts";
 import { createOwnerRoutes, type OwnerDeps } from "./owner/routes.ts";
 import { verifySignature } from "./signature.ts";
 import { extractInboundMessages, extractStatusUpdates, parseWebhook } from "./webhook.ts";
@@ -8,6 +9,8 @@ import { extractInboundMessages, extractStatusUpdates, parseWebhook } from "./we
 export type AppDeps = {
   /** The owner dashboard. Leave out to run the webhook alone (as the webhook tests do). */
   owner?: OwnerDeps;
+  /** The platform admin site (/admin). Leave out to run without it. */
+  admin?: AdminDeps;
   verifyToken: string;
   appSecret: string;
   resolveTenant: (waPhoneNumberId: string) => Promise<TenantRef | null>;
@@ -31,6 +34,7 @@ export function createApp(deps: AppDeps) {
   app.get("/health", (c) => c.json({ status: "ok" }));
 
   if (deps.owner) app.route("/owner", createOwnerRoutes(deps.owner));
+  if (deps.admin) app.route("/admin", createAdminRoutes(deps.admin));
 
   // Meta calls this once when you register the webhook URL.
   app.get("/webhook", (c) => {
