@@ -7,6 +7,21 @@ export const SESSION_COOKIE = "session";
 
 export type OwnerEnv = { Variables: { staff: Staff } };
 
+const DEFAULT_CSP =
+  "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'";
+
+/** A policy a single page asked for, keyed by its request. Everything else gets the default. */
+const pagePolicies = new WeakMap<Request, string>();
+
+/**
+ * Lets ONE page use a different content security policy than the strict default. Only the page
+ * that calls this is affected, for that response alone. Use it sparingly: the default allows
+ * nothing from outside this site.
+ */
+export function setPageCsp(c: Context, policy: string): void {
+  pagePolicies.set(c.req.raw, policy);
+}
+
 /**
  * Headers for every dashboard page. Pages show private business data, so they must not be
  * cached, framed by another site, or allowed to load anything from elsewhere.
@@ -17,10 +32,7 @@ export const securityHeaders: MiddlewareHandler = async (c, next) => {
   c.header("X-Frame-Options", "DENY");
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", "same-origin");
-  c.header(
-    "Content-Security-Policy",
-    "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; connect-src 'self'",
-  );
+  c.header("Content-Security-Policy", pagePolicies.get(c.req.raw) ?? DEFAULT_CSP);
 };
 
 /**

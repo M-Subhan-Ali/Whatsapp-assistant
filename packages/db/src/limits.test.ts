@@ -168,6 +168,22 @@ test("over the daily ceiling pauses the AI, under it allows", async () => {
   assert.equal((await decide(id, null)).action, "allow"); // no ceiling set
 });
 
+test("close to the daily ceiling still allows the reply but says so, from 80% up", async () => {
+  const id = await newConversation();
+  // Spend today is $1.50. A $1.875 ceiling makes that exactly 80%.
+  assert.deepEqual(await decide(id, 1_875_000), {
+    action: "allow",
+    nearCeiling: { spentMicros: 1_500_000, ceilingMicros: 1_875_000 },
+  });
+  // Just under 80% is an ordinary allow, with nothing extra on it.
+  assert.deepEqual(await decide(id, 1_876_000), { action: "allow" });
+  // At and over 100% the AI is paused, never merely warned about.
+  assert.equal((await decide(id, 1_500_000)).action, "pause");
+  assert.equal((await decide(id, 1_000_000)).action, "pause");
+  // No ceiling, no warning.
+  assert.deepEqual(await decide(id, null), { action: "allow" });
+});
+
 test("a flood is dropped even when the budget is also used up", async () => {
   const id = await newConversation();
   await addMessages(id, "inbound", DEFAULT_LIMITS.messagesPerMinute + 5, 5_000);

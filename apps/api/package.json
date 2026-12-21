@@ -17,7 +17,9 @@
     "lint": "eslint src",
     "dev": "node --watch --env-file-if-exists=../../.env src/server.ts",
     "create-staff": "node --env-file-if-exists=../../.env src/scripts/create-staff.ts",
-    "create-admin": "node --env-file-if-exists=../../.env src/scripts/create-admin.ts"
+    "create-admin": "node --env-file-if-exists=../../.env src/scripts/create-admin.ts",
+    "create-client": "node --env-file-if-exists=../../.env src/scripts/create-client.ts",
+    "set-daily-limit": "node --env-file-if-exists=../../.env src/scripts/set-daily-limit.ts"
   },
   "devDependencies": {
     "drizzle-orm": "^0.45.4"

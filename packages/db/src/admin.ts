@@ -219,6 +219,10 @@ export type ClientHealthRow = {
   inbound24h: number;
   outbound24h: number;
   aiSpend24hMicros: number;
+  /** AI and speech spend since midnight on the business's own clock. */
+  aiSpendTodayMicros: number;
+  /** The daily AI limit in millionths of a dollar, or null when the business has none. */
+  dailyCeilingMicros: number | null;
 };
 
 /** Is each business working? Counts and times only. */
@@ -242,5 +246,55 @@ export async function getClientHealth(tx: Tx): Promise<ClientHealthRow[]> {
     inbound24h: num(r.inbound_24h),
     outbound24h: num(r.outbound_24h),
     aiSpend24hMicros: num(r.ai_spend_24h_micros),
+    aiSpendTodayMicros: num(r.ai_spend_today_micros),
+    dailyCeilingMicros: r.daily_ceiling_micros == null ? null : num(r.daily_ceiling_micros),
+  }));
+}
+
+export type ClientSetupRow = {
+  clientId: string;
+  name: string;
+  slug: string;
+  status: "active" | "paused";
+  phoneNumbers: number;
+  numbersWithToken: number;
+  hasOwnerLogin: boolean;
+  menuItems: number;
+  bookableServices: number;
+  hasOpeningHours: boolean;
+  faqsAndPolicies: number;
+  hasAlertPhone: boolean;
+  hasCostLimit: boolean;
+  hasCustomerMessage: boolean;
+  hasOrder: boolean;
+  /** Numbers whose connection started but has not finished (a step failed, or it is still going). */
+  numbersUnfinished: number;
+};
+
+/** What is set up for each business, as counts and yes/no answers. Never what was entered. */
+export async function getClientSetup(tx: Tx): Promise<ClientSetupRow[]> {
+  const rows = await tx.execute<Record<string, unknown>>(sql`
+    select c.id as client_id, c.name, c.slug, c.status, s.*
+    from admin_clients c
+    join client_setup s on s.client_id = c.id
+    order by lower(c.name), c.id
+  `);
+  return rows.map((r) => ({
+    clientId: r.client_id as string,
+    name: r.name as string,
+    slug: r.slug as string,
+    status: r.status as "active" | "paused",
+    phoneNumbers: num(r.phone_numbers),
+    numbersWithToken: num(r.numbers_with_token),
+    hasOwnerLogin: r.has_owner_login === true,
+    menuItems: num(r.menu_items),
+    bookableServices: num(r.bookable_services),
+    hasOpeningHours: r.has_opening_hours === true,
+    faqsAndPolicies: num(r.faqs_and_policies),
+    hasAlertPhone: r.has_alert_phone === true,
+    hasCostLimit: r.has_cost_limit === true,
+    hasCustomerMessage: r.has_customer_message === true,
+    hasOrder: r.has_order === true,
+    numbersUnfinished: num(r.numbers_unfinished),
   }));
 }

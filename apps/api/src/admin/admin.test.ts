@@ -269,7 +269,7 @@ test("the Clients screen lists every business and how it is set up", async () =>
   assert.equal(status, 200);
   assert.ok(text.includes(`AdminBusy ${run}`));
   assert.ok(text.includes(`adm-busy-${run}`));
-  assert.match(text, /Rs 500/); // the daily AI limit, in the business's own currency
+  assert.match(text, /\$500\.00/); // the daily AI limit: 50000 US cents
   assert.ok(text.includes("Paused"));
   assert.ok(text.includes("No number"), "the paused business has no WhatsApp number");
 });
@@ -397,6 +397,8 @@ test("a business needs attention for the reasons an admin can act on", () => {
     inbound24h: 5,
     outbound24h: 5,
     aiSpend24hMicros: 0,
+    aiSpendTodayMicros: 0,
+    dailyCeilingMicros: null as number | null,
   };
   assert.deepEqual(healthFlags(base, now), []);
   assert.deepEqual(healthFlags({ ...base, status: "paused" }, now), ["Paused"]);
@@ -416,4 +418,82 @@ test("a business needs attention for the reasons an admin can act on", () => {
   assert.deepEqual(healthFlags({ ...base, status: "paused", lastInboundAt: null }, now), [
     "Paused",
   ]);
+});
+
+test("a business nearing or at its daily AI limit is flagged, one with no limit never is", () => {
+  const base = {
+    clientId: "x",
+    name: "x",
+    slug: "x",
+    status: "active" as const,
+    lastUsageAt: now,
+    lastInboundAt: new Date(now.getTime() - 3_600_000),
+    openAlerts: 0,
+    failedOwnerAlerts24h: 0,
+    failedMessages24h: 0,
+    inbound24h: 5,
+    outbound24h: 5,
+    aiSpend24hMicros: 0,
+  };
+  const limit = 5_000_000; // $5.00
+  const flags = (spent: number, ceiling: number | null) =>
+    healthFlags({ ...base, aiSpendTodayMicros: spent, dailyCeilingMicros: ceiling }, now);
+
+  assert.deepEqual(flags(3_900_000, limit), []); // 78%
+  assert.deepEqual(flags(4_000_000, limit), ["Used 80% of its daily AI limit"]);
+  assert.deepEqual(flags(4_900_000, limit), ["Used 98% of its daily AI limit"]);
+  assert.deepEqual(flags(5_000_000, limit), [
+    "Daily AI limit reached: replies are paused until midnight",
+  ]);
+  assert.deepEqual(flags(9_000_000, limit), [
+    "Daily AI limit reached: replies are paused until midnight",
+  ]);
+  assert.deepEqual(flags(50_000_000, null), []);
+  assert.deepEqual(flags(50_000_000, 0), []);
+});
+
+// ---------------------------------------------------------------- limit and onboarding screens
+
+test("the Clients screen shows the daily AI limit in dollars, whatever currency the business uses", async () => {
+  const { token } = await adminLogin();
+  const { text } = await get("/admin", token);
+  // 50000 US cents is $500.00, even though this business's own currency is rupees.
+  assert.ok(text.includes("$500.00"));
+  assert.ok(!text.includes("Rs 500"));
+});
+
+test("the Health screen shows today's AI spend against the limit", async () => {
+  const { token } = await adminLogin();
+  const { text } = await get("/admin/health", token);
+  assert.ok(text.includes("AI spend today / daily limit"));
+  assert.ok(text.includes("$500.00"), "the limit");
+  assert.ok(text.includes("no limit"), "the business with no limit set");
+});
+
+test("the Onboarding screen shows how far each business is from going live, and what is left", async () => {
+  const { token } = await adminLogin();
+  const { status, text } = await get("/admin/onboarding", token);
+  assert.equal(status, 200);
+  assert.ok(text.includes(`AdminBusy ${run}`));
+  // AdminBusy has a number with a token, a customer message and an alert-less setup: some steps done.
+  assert.match(text, /\d of 8/);
+  assert.ok(text.includes("Owner can log in"), "the owner login step is still to do or done");
+  assert.ok(text.includes("Opening hours set"));
+  assert.ok(text.includes("docs/onboarding-checklist.md"));
+  // The paused business with nothing set up lists everything required.
+  assert.ok(text.includes("WhatsApp number connected"));
+});
+
+test("onboarding says nothing about what a business entered, only whether it did", async () => {
+  const { token } = await adminLogin();
+  const { text } = await get("/admin/onboarding", token);
+  for (const secret of [SECRET_BODY, SECRET_CUSTOMER, TOKEN, "12345600"]) {
+    assert.ok(!text.includes(secret), secret);
+  }
+});
+
+test("the Onboarding screen needs an admin login like the others", async () => {
+  const res = await app.request("/admin/onboarding");
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get("location"), "/admin/login");
 });

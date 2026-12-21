@@ -1,7 +1,7 @@
 import { knownTimeZones, LANGUAGES, type AlertPrefs, type Errors, type RawForm } from "@app/core";
-import type { StaffMember } from "@app/db";
+import type { StaffMember, SupportActivity } from "@app/db";
 import { html } from "hono/html";
-import { ago } from "./format.ts";
+import { ago, clock } from "./format.ts";
 
 /** Messages shown after an action. Only these fixed texts can appear, never anything from the URL. */
 export const SETTINGS_NOTICES = {
@@ -53,6 +53,8 @@ export type SettingsPage = {
   business: { name: string; timezone: string; defaultLanguage: string; currency: string };
   alerts: AlertPrefs;
   staff: StaffMember[];
+  /** What has happened with platform support's access to this business's chats, newest first. */
+  supportLog: SupportActivity[];
   myStaffId: string;
   now: Date;
   notice?: SettingsNoticeCode;
@@ -243,10 +245,83 @@ function staffSection(p: SettingsPage) {
   </section>`;
 }
 
+function whatsappLink() {
+  return html`<section class="card" id="whatsapp">
+    <h2>WhatsApp number</h2>
+    <p class="muted">Connect your business's WhatsApp number, and see whether it is working.</p>
+    <p><a class="button-link" href="/owner/settings/whatsapp">Manage your WhatsApp number</a></p>
+  </section>`;
+}
+
+/** What an entry of the support log says, in plain words. */
+export function describeSupportEntry(e: SupportActivity): string {
+  const messages = typeof e.detail.messages === "number" ? e.detail.messages : null;
+  switch (e.action) {
+    case "support_grant_created":
+      return "You let support see one chat";
+    case "support_grant_revoked":
+      return "You ended support's access to a chat";
+    case "support_chat_viewed":
+      return `Support looked at a chat${messages === null ? "" : ` (${messages} message${messages === 1 ? "" : "s"})`}`;
+    case "support_view_denied": {
+      const why =
+        e.detail.why === "revoked"
+          ? "you had ended access"
+          : e.detail.why === "expired"
+            ? "access had run out"
+            : "there was no access";
+      return `Support tried to open a chat but was refused (${why})`;
+    }
+    default:
+      return e.action;
+  }
+}
+
+function supportSection(p: SettingsPage) {
+  const day = (d: Date) =>
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: p.business.timezone,
+      day: "numeric",
+      month: "short",
+    }).format(d);
+  return html`<section class="card" id="support">
+    <h2>Support access</h2>
+    <p class="muted">
+      Nobody on the platform team can read your chats, customers or orders. If you want help with a
+      chat, open it and choose "Let support see this chat": that opens one chat, for a limited time,
+      and you can end it whenever you like. Everything support does is listed here and cannot be
+      changed or removed.
+    </p>
+    ${
+      p.supportLog.length === 0
+        ? html`<p class="muted">Support has never had access to a chat of yours.</p>`
+        : html`<ul class="rows">
+            ${p.supportLog.map(
+              (e) =>
+                html`<li>
+                  <div>
+                    ${describeSupportEntry(e)}
+                    ${
+                      e.subjectId ? html`· <a href="/owner/chats/${e.subjectId}">Open chat</a>` : ""
+                    }
+                    <div class="muted small">
+                      ${e.actorType === "admin" ? "Support" : "You"} (${e.actorLabel})
+                    </div>
+                  </div>
+                  <div class="muted small nowrap">
+                    ${day(e.at)}, ${clock(e.at, p.business.timezone)}
+                  </div>
+                </li>`,
+            )}
+          </ul>`
+    }
+  </section>`;
+}
+
 export function settingsBody(p: SettingsPage) {
   return html`<h1>Settings</h1>
     ${banner(p.notice ? SETTINGS_NOTICES[p.notice] : undefined)} ${businessSection(p)}
-    ${alertsSection(p)} ${staffSection(p)}`;
+    ${alertsSection(p)} ${staffSection(p)} ${whatsappLink()} ${supportSection(p)}`;
 }
 
 // ---------------------------------------------------------------- the account page

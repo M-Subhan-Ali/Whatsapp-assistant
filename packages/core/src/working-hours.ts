@@ -79,6 +79,15 @@ export function localDate(instant: Date, timeZone: string): string {
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
+/**
+ * Whole minutes since midnight on the business's clock, and at least 1. Used as an alert's "do not
+ * repeat" window, so that something is raised once per business day however often it is seen.
+ */
+export function minutesSinceLocalMidnight(now: Date, timeZone: string): number {
+  const midnight = zonedTime(localDate(now, timeZone), 0, timeZone);
+  return Math.max(1, Math.ceil((now.getTime() - midnight.getTime()) / MINUTE));
+}
+
 /** The date before or after `date`, as YYYY-MM-DD. */
 export function addDays(date: string, days: number): string {
   const p = parseDate(date);

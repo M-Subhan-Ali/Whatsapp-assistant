@@ -245,6 +245,78 @@ test("when the daily budget is used up: a notice and an alert, with no model cal
   await t.db.update(clients).set({ dailyCostCeilingMinor: null }).where(eq(clients.id, clientId));
 });
 
+test("close to the daily budget: customers are still answered, and the operator is warned once a day", async () => {
+  const { clientId } = t.tenant;
+  // Set the limit so that what has been spent so far today is about 85% of it.
+  const spentSoFar = (
+    await t.db.select().from(usageEvents).where(eq(usageEvents.clientId, clientId))
+  ).reduce((sum, u) => sum + (u.costMicros ?? 0), 0);
+  const cents = Math.round(spentSoFar / 0.85 / 10_000);
+  assert.ok(cents >= 1);
+  await t.db.update(clients).set({ dailyCostCeilingMinor: cents }).where(eq(clients.id, clientId));
+  const warnings = async () =>
+    (await t.db.select().from(alerts).where(eq(alerts.clientId, clientId))).filter(
+      (a) => a.kind === "cost_warning",
+    );
+  const before = (await warnings()).length;
+
+  const firstModel = script(say("Chicken Biryani Rs 450 ki hai."));
+  const first = setup(firstModel);
+  const job = await t.seedInbound("nc1", "biryani kitne ki hai?", "923009990021");
+  await handleInbound(first.deps, job);
+
+  // The customer got a real answer, not a "we will reply soon" notice.
+  const [reply] = await outbound(job.conversationId);
+  assert.equal(reply!.type, "text");
+  assert.match(reply!.body!, /450/);
+  assert.equal(firstModel.doGenerateCalls.length, 1);
+
+  // The operator was warned, once, with the numbers.
+  const raised = await warnings();
+  assert.equal(raised.length, before + 1);
+  assert.match(raised.at(-1)!.message, /used \d+% of its daily AI limit/);
+  assert.deepEqual(
+    first.notifier.sent.map((s) => s.kind),
+    ["cost_warning"],
+  );
+
+  // A second customer the same day is answered too, and nobody is warned again.
+  const second = setup(script(say("Naan Rs 50 ka hai.")));
+  const job2 = await t.seedInbound("nc2", "naan kitne ka hai?", "923009990022");
+  await handleInbound(second.deps, job2);
+  assert.equal((await outbound(job2.conversationId))[0]!.type, "text");
+  assert.equal((await warnings()).length, before + 1);
+  assert.deepEqual(second.notifier.sent, []);
+
+  await t.db.update(clients).set({ dailyCostCeilingMinor: null }).where(eq(clients.id, clientId));
+});
+
+test("well under the daily budget nobody is warned", async () => {
+  const { clientId } = t.tenant;
+  const spentSoFar = (
+    await t.db.select().from(usageEvents).where(eq(usageEvents.clientId, clientId))
+  ).reduce((sum, u) => sum + (u.costMicros ?? 0), 0);
+  // Spent so far is about 30% of the limit.
+  await t.db
+    .update(clients)
+    .set({ dailyCostCeilingMinor: Math.ceil(spentSoFar / 0.3 / 10_000) })
+    .where(eq(clients.id, clientId));
+  const before = (await t.db.select().from(alerts).where(eq(alerts.clientId, clientId))).length;
+
+  const run_ = setup(script(say("Chicken Biryani Rs 450 ki hai.")));
+  await handleInbound(
+    run_.deps,
+    await t.seedInbound("nc3", "biryani kitne ki hai?", "923009990023"),
+  );
+
+  assert.equal(
+    (await t.db.select().from(alerts).where(eq(alerts.clientId, clientId))).length,
+    before,
+  );
+  assert.deepEqual(run_.notifier.sent, []);
+  await t.db.update(clients).set({ dailyCostCeilingMinor: null }).where(eq(clients.id, clientId));
+});
+
 test("a provider outage sends a notice and retries; when it recovers the customer is answered", async () => {
   const from = "923009990005";
   const job = await t.seedInbound("d1", "biryani kitne ki hai?", from);

@@ -7,6 +7,7 @@ import {
   bookingFootprintMinutes,
   fitsOpeningHours,
   localDate,
+  minutesSinceLocalMidnight,
   shiftsStartingOn,
   weekStart,
   zonedTime,
@@ -166,4 +167,18 @@ test("only real calendar dates are accepted from a web address", () => {
   ]) {
     assert.equal(isCalendarDate(bad), false, String(bad));
   }
+});
+
+test("minutes since the business's own midnight, never less than one", () => {
+  // 15:00 in Karachi is 10:00 UTC.
+  assert.equal(minutesSinceLocalMidnight(new Date("2026-12-10T10:00:00Z"), KHI), 15 * 60);
+  // 19:30 UTC is 00:30 the next day in Karachi: half an hour into a new business day.
+  assert.equal(minutesSinceLocalMidnight(new Date("2026-12-10T19:30:00Z"), KHI), 30);
+  // Exactly at midnight, and a second past it, still give a window of at least a minute.
+  assert.equal(minutesSinceLocalMidnight(new Date("2026-12-10T19:00:00Z"), KHI), 1);
+  assert.equal(minutesSinceLocalMidnight(new Date("2026-12-10T19:00:01Z"), KHI), 1);
+  // The same instant is a different amount of day elsewhere.
+  assert.equal(minutesSinceLocalMidnight(new Date("2026-12-10T10:00:00Z"), NY), 5 * 60);
+  // On the day clocks jump forward, the day is only 23 hours, and 11 am has had 10 of them.
+  assert.equal(minutesSinceLocalMidnight(new Date("2026-03-08T15:00:00Z"), NY), 11 * 60 - 60);
 });

@@ -1,6 +1,7 @@
 import {
   buildPrompt,
   centsToMicros,
+  minutesSinceLocalMidnight,
   offersBookings,
   DEFAULT_PRICING,
   splitCostMicros,
@@ -17,6 +18,7 @@ import {
   listKnowledge,
   lockPendingForCommit,
   queueOutboundMessage,
+  raiseAlert,
   recordLlmUsage,
   withTenant,
   type ConversationSnapshot,
@@ -128,6 +130,15 @@ export async function prepareAiTurn(
     };
   }
 
+  if (decision.action === "allow" && decision.nearCeiling) {
+    await warnNearCeiling(tx, deps, {
+      clientId,
+      conversationId,
+      timeZone: client.timezone,
+      ...decision.nearCeiling,
+    });
+  }
+
   return {
     kind: "ready",
     turn: {
@@ -140,6 +151,43 @@ export async function prepareAiTurn(
       customerText,
     },
   };
+}
+
+/**
+ * The business has used most of its daily AI limit. Nothing is refused: the customer is answered
+ * as usual. The warning is raised once per business day (the alert's "do not repeat" window runs
+ * from local midnight) and goes to whoever runs the platform through the alert notifier, so the
+ * limit can be raised, or the cause looked into, before the assistant is paused.
+ */
+async function warnNearCeiling(
+  tx: Tx,
+  deps: TurnDeps,
+  input: {
+    clientId: string;
+    conversationId: string;
+    timeZone: string;
+    spentMicros: number;
+    ceilingMicros: number;
+  },
+): Promise<void> {
+  const now = deps.now();
+  const dollars = (micros: number) => `$${(micros / 1_000_000).toFixed(2)}`;
+  const percent = Math.floor((input.spentMicros / input.ceilingMicros) * 100);
+  const message =
+    `This business has used ${percent}% of its daily AI limit ` +
+    `(${dollars(input.spentMicros)} of ${dollars(input.ceilingMicros)}). At 100% the assistant ` +
+    `sends "we will reply soon" notices until midnight, business time.`;
+  const alert = await raiseAlert(tx, {
+    clientId: input.clientId,
+    conversationId: input.conversationId,
+    kind: "cost_warning",
+    message,
+    now,
+    dedupeMinutes: minutesSinceLocalMidnight(now, input.timeZone),
+  });
+  if (alert.created) {
+    await deps.notifier.notify({ clientId: input.clientId, kind: "cost_warning", message });
+  }
 }
 
 /** Models expect turns to alternate; a burst of customer messages becomes one turn. */

@@ -109,6 +109,13 @@ export const phoneNumbers = pgTable("phone_numbers", {
   wabaId: text("waba_id"),
   displayNumber: text("display_number").notNull(),
   accessTokenEncrypted: text("access_token_encrypted"),
+  // The 6-digit PIN the number was registered with (encrypted), kept so it can be re-registered.
+  registrationPinEncrypted: text("registration_pin_encrypted"),
+  // Connecting through Meta's Embedded Signup takes several steps. 'pending' means it started and
+  // has not finished, 'failed' that a step was refused (see connectionDetail), 'connected' that
+  // it is ready. Numbers that were set up by hand count as connected.
+  connectionStatus: text("connection_status").notNull().default("connected"),
+  connectionDetail: text("connection_detail"),
   createdAt: createdAt(),
 });
 
@@ -425,4 +432,53 @@ export const adminSessions = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("admin_sessions_admin_idx").on(t.adminUserId)],
+);
+
+// A business owner lets platform support see ONE chat for a limited time. Without an active grant
+// there is no way for support to read a chat (see migration 0016): the only door is a database
+// function that checks the grant and records the look in audit_log in the same call.
+export const supportGrants = pgTable(
+  "support_grants",
+  {
+    id: id(),
+    clientId: clientId(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    grantedByStaffId: uuid("granted_by_staff_id").references(() => staffUsers.id, {
+      onDelete: "set null",
+    }),
+    // Kept as text so the record still says who it was after that login is removed.
+    grantedByEmail: text("granted_by_email").notNull(),
+    // Why support is being asked to look, in the owner's own words.
+    reason: text("reason"),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("support_grants_client_idx").on(t.clientId, t.createdAt),
+    check("support_grants_span_chk", sql`${t.expiresAt} > ${t.createdAt}`),
+  ],
+);
+
+// What was done with access to a business: grants, revokes, and every time support looked at a
+// chat. Append-only (a trigger refuses changes and deletes). It has no foreign key to clients on
+// purpose: the record must outlive the business it is about.
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: id(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    actorType: text("actor_type").notNull(), // admin, staff
+    actorId: uuid("actor_id"),
+    // Who it was, as written at the time (an email), so it still reads after the account is gone.
+    actorLabel: text("actor_label").notNull(),
+    clientId: uuid("client_id"),
+    action: text("action").notNull(), // support_grant_created, support_chat_viewed, ...
+    subjectType: text("subject_type"),
+    subjectId: uuid("subject_id"),
+    detail: jsonb("detail").notNull().default({}),
+  },
+  (t) => [index("audit_log_client_at_idx").on(t.clientId, t.at)],
 );
